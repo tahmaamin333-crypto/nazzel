@@ -62,8 +62,8 @@ jobs:
                   applicationId 'com.amin.nazzel'
                   minSdk 24
                   targetSdk 34
-                  versionCode 3
-                  versionName '1.2'
+                  versionCode 4
+                  versionName '1.3'
                   ndk {
                       abiFilters 'arm64-v8a', 'armeabi-v7a'
                   }
@@ -307,8 +307,14 @@ jobs:
                   etUrl.setHintTextColor(0xFF6B7C93);
                   etUrl.setTextColor(TEXT);
                   etUrl.setTextSize(14);
-                  etUrl.setSingleLine(true);
-                  etUrl.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
+                  etUrl.setSingleLine(false);
+                  etUrl.setMinLines(1);
+                  etUrl.setMaxLines(5);
+                  etUrl.setHorizontallyScrolling(false);
+                  etUrl.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+                  etUrl.setInputType(InputType.TYPE_CLASS_TEXT
+                          | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                          | InputType.TYPE_TEXT_VARIATION_URI);
                   etUrl.setBackground(box(CARD, 14));
                   etUrl.setPadding(dp(14), dp(14), dp(14), dp(14));
                   root.addView(etUrl, lp(-1, -2, 0, 0, 0, 14));
@@ -393,7 +399,11 @@ jobs:
 
               private void showEngine() {
                   String v = version();
-                  tvEngine.setText(v.isEmpty() ? "المحرك: جاهز" : "المحرك: yt-dlp " + v);
+                  if (v.isEmpty()) {
+                      tvEngine.setText("المحرك: جاهز");
+                  } else {
+                      tvEngine.setText(v.toLowerCase().startsWith("yt-dlp") ? "المحرك: " + v : "المحرك: yt-dlp " + v);
+                  }
               }
 
               private void initEngine() {
@@ -510,14 +520,25 @@ jobs:
                       setStatus("المحرك لسه بيجهّز...", MUTED);
                       return;
                   }
-                  final String rawUrl = etUrl.getText().toString().trim();
-                  if (TextUtils.isEmpty(rawUrl)) {
+                  final String pasted = etUrl.getText().toString().trim();
+                  if (TextUtils.isEmpty(pasted)) {
                       toast("حط الرابط الأول");
                       return;
                   }
-                  if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-                      toast("الرابط لازم يبدأ بـ http أو https");
+                  java.util.List<String> found = UrlExtract.all(pasted);
+                  if (found.isEmpty()) {
+                      tvResult.setVisibility(View.VISIBLE);
+                      tvResult.setTextColor(ERR);
+                      tvResult.setText("مفيش رابط في الكلام اللي لصقته.\nانسخ الرابط نفسه من زرار المشاركة وارجع الصقه.");
+                      setStatus("مفيش رابط في النص", ERR);
                       return;
+                  }
+                  final String rawUrl = found.get(0);
+                  etUrl.setText(rawUrl);
+                  if (found.size() > 1) {
+                      setStatus("لقيت " + found.size() + " روابط، هينزّل الأول: " + rawUrl, MUTED);
+                  } else if (!rawUrl.equals(pasted)) {
+                      setStatus("الرابط اللي هينزّله: " + rawUrl, MUTED);
                   }
                   if (Build.VERSION.SDK_INT < 29
                           && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -727,6 +748,69 @@ jobs:
               }
           }
           APPFILE7
+          mkdir -p $(dirname app/src/main/java/com/amin/nazzel/UrlExtract.java)
+          cat > app/src/main/java/com/amin/nazzel/UrlExtract.java <<'APPFILE8'
+          package com.amin.nazzel;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          /**
+           * يستخرج أول رابط من أي نص متلزق: نص المشاركة من تطبيقات زي ساوند كلاود ويوتيوب
+           * بيبقى فيه اسم الفنان وهاشتاج وكلام، مش رابط لوحده.
+           */
+          public final class UrlExtract {
+
+              private static final Pattern WITH_SCHEME =
+                      Pattern.compile("https?://[^\\s<>\"'\\u060C\\u061B]+", Pattern.CASE_INSENSITIVE);
+
+              private static final Pattern BARE_DOMAIN =
+                      Pattern.compile("(?<![\\w@.-])((?:[a-z0-9][a-z0-9-]*\\.)+(?:com|net|org|me|be|tv|co|io|app|link|gl|to|ly|fm|watch|audio|music|page|site|xyz)(?:/[^\\s<>\"'\\u060C\\u061B]*)?)",
+                              Pattern.CASE_INSENSITIVE);
+
+              private static final String TRAILING = ".,;:!?»«)]}\"'”’…،؛-";
+
+              private UrlExtract() {
+              }
+
+              /** أول رابط في النص، أو null لو مفيش رابط خالص. */
+              public static String first(String text) {
+                  List<String> all = all(text);
+                  return all.isEmpty() ? null : all.get(0);
+              }
+
+              /** كل الروابط اللي في النص، بالترتيب، من غير تكرار. */
+              public static List<String> all(String text) {
+                  List<String> out = new ArrayList<>();
+                  if (text == null) return out;
+                  String t = text.trim();
+                  if (t.isEmpty()) return out;
+
+                  Matcher m = WITH_SCHEME.matcher(t);
+                  while (m.find()) {
+                      String u = clean(m.group());
+                      if (u.length() > 8 && !out.contains(u)) out.add(u);
+                  }
+                  if (!out.isEmpty()) return out;
+
+                  Matcher b = BARE_DOMAIN.matcher(t);
+                  while (b.find()) {
+                      String u = "https://" + clean(b.group(1));
+                      if (!out.contains(u)) out.add(u);
+                  }
+                  return out;
+              }
+
+              private static String clean(String s) {
+                  String u = s == null ? "" : s.trim();
+                  int end = u.length();
+                  while (end > 0 && TRAILING.indexOf(u.charAt(end - 1)) >= 0) end--;
+                  return u.substring(0, end);
+              }
+          }
+          APPFILE8
           ls -l settings.gradle app/build.gradle
 
       - name: حفظ ملفات المشروع
@@ -805,5 +889,5 @@ jobs:
           set -e
           gh release delete app-v1 -y --cleanup-tag 2>/dev/null || true
           gh release create app-v1 dist/nazzel.apk \
-            --title "نزل أي فيديو أو صوت من هنا — 1.2" \
+            --title "نزل أي فيديو أو صوت من هنا — 1.3" \
             --notes "تطبيق أندرويد بينزّل من الرابط اللي بتلصقه على الموبايل نفسه. المحرك جواه: yt-dlp + ffmpeg. APK موقّع v1+v2+v3."
