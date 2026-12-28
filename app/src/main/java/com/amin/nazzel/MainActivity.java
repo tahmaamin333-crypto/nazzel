@@ -431,12 +431,31 @@ public class MainActivity extends AppCompatActivity {
                 });
                 return;
             }
+            if (t instanceof UserFacingException) {
+                final String m = t.getMessage();
+                ui.post(() -> {
+                    setWorking(false, "");
+                    showResult(m, ERR);
+                });
+                return;
+            }
             err = describe(t);
         }
         if (stopRequested) {
             ui.post(() -> {
                 setWorking(false, "");
                 setStatus("اتلغى", MUTED);
+            });
+            return;
+        }
+        if (ShareResolver.isYouTube(rawUrl)) {
+            final String e = err == null ? "" : err;
+            ui.post(() -> {
+                setWorking(false, "");
+                showResult("يوتيوب بيرفض التنزيل من السيرفر، فلازم التنزيل من شبكة الموبايل.\n"
+                        + e + "\n\nجرّب تاني على الشبكة، ولو فضل بيفشل تقدر تسجّل الصوت من الموقع.", ERR);
+                btnCopy.setVisibility(View.VISIBLE);
+                lastError = e;
             });
             return;
         }
@@ -470,8 +489,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void downloadDirect(String rawUrl, String fmt) throws Exception {
-        String url = resolveFinal(rawUrl);
-        if (!url.equals(rawUrl)) ui.post(() -> setStatus("الرابط المختصر اتحوّل لـ: " + url, MUTED));
+        ShareResolver.Result share = ShareResolver.resolve(rawUrl);
+        if (share.error != null) throw new UserFacingException(share.error);
+        String url = share.url;
+        if (!url.equals(rawUrl)) ui.post(() -> setStatus("الرابط اللي هينزّله: " + url, MUTED));
 
         File dir = new File(getExternalFilesDir(null), "dl");
         if (dir.exists()) {
@@ -844,6 +865,13 @@ public class MainActivity extends AppCompatActivity {
         s = s.trim();
         if (s.isEmpty()) return "";
         return s.length() > max ? s.substring(s.length() - max) : s;
+    }
+
+    /** رسالة جاهزة تظهر للمستخدم بدل رسالة المحرك الخام. */
+    static class UserFacingException extends Exception {
+        UserFacingException(String msg) {
+            super(msg);
+        }
     }
 
     private String resolveFinal(String url) {
