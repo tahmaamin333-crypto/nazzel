@@ -1,0 +1,12 @@
+run: 52371358716
+format: mp3
+time: 2026-12-28T19:44:00Z
+---
+[download]
+[generic] Extracting URL: https://github.com/tahmaamin333-crypto/nazzel/releases/download/downloads/vidssave.com%20%D9%85%D...%20Mu-2387781948.mp3
+[generic] vidssave.com متحصن _ الخال El Khal Mota7sen Official Mu-2387781948: Downloading webpage
+ERROR: [generic] vidssave.com متحصن _ الخال El Khal Mota7sen Official Mu-2387781948: Unable to download webpage: HTTP Error 404: Not Found (caused by <HTTPError 404: Not Found>)
+
+---
+[files]
+total 0
