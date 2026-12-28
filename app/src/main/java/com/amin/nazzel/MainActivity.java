@@ -77,6 +77,8 @@ public class MainActivity extends AppCompatActivity {
     private Button btnCopy;
     private Button btnRecord;
     private Button btnPick;
+    private TextView tvPick;
+    private final java.util.ArrayDeque<String> pickLog = new java.util.ArrayDeque<>();
     private ProgressBar pb;
     private TextView tvStatus;
     private TextView tvResult;
@@ -189,7 +191,7 @@ public class MainActivity extends AppCompatActivity {
 
         spFormat = new Spinner(this);
         spFormat.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"MP3 — صوت", "WAV — صوت بجودة عالية", "MP4 — فيديو"}));
+                new String[]{"صوت (m4a)", "فيديو (mp4)"}));
         spFormat.setBackground(box(CARD, 14));
         spFormat.setPadding(dp(10), dp(6), dp(10), dp(6));
         root.addView(spFormat, lp(-1, dp(56), 0, 14));
@@ -241,7 +243,11 @@ public class MainActivity extends AppCompatActivity {
         btnPick.setOnClickListener(v -> pickFile());
         root.addView(btnPick, lp(-1, dp(50), 0, 6));
         root.addView(label("اختار فيديو أو صوت من التليفون، والتطبيق يستخرج الصوت ويحفظه في Download/نزل.",
-                11, MUTED, false), lp(-1, -2, 0, 14));
+                11, MUTED, false), lp(-1, -2, 0, 4));
+        tvPick = label("", 11, MUTED, false);
+        tvPick.setTextIsSelectable(true);
+        tvPick.setVisibility(View.GONE);
+        root.addView(tvPick, lp(-1, -2, 0, 14));
 
         root.addView(label("اللي اتنزّل", 16, TEXT, true), lp(-1, -2, 0, 8));
         list = new LinearLayout(this);
@@ -302,10 +308,6 @@ public class MainActivity extends AppCompatActivity {
         new Thread(() -> {
             try {
                 YoutubeDL.getInstance().init(getApplicationContext());
-                try {
-                    com.yausername.ffmpeg.FFmpeg.getInstance().init(getApplicationContext());
-                } catch (Throwable ignored) {
-                }
                 ui.post(() -> {
                     showEngine();
                     setStatus("بحدّث المحرك لأحدث نسخة...", MUTED);
@@ -407,9 +409,8 @@ public class MainActivity extends AppCompatActivity {
 
         final String fmt;
         int pos = spFormat.getSelectedItemPosition();
-        if (pos == 2) fmt = "mp4";
-        else if (pos == 1) fmt = "wav";
-        else fmt = "mp3";
+        if (pos == 1) fmt = "mp4";
+        else fmt = "m4a";
 
         if (Build.VERSION.SDK_INT < 29
                 && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -527,42 +528,16 @@ public class MainActivity extends AppCompatActivity {
         File out = newestFile(dir);
         if (out == null) throw new Exception("التنزيل خلص من غير ملف");
 
-        // التحويل بيحصل هنا بـffmpeg بتاعنا، مش بطلب من المحرك
-        String downloadedExt = extensionOf(out.getName());
-        boolean isVideoFile = isVideoExt(downloadedExt);
-        String want = "wav".equals(fmt) ? "wav" : ("mp4".equals(fmt) ? null : "mp3");
-        if (want == null && isVideoFile) want = "m4a";
-        boolean converted = false;
-        if (want != null && AudioExtractor.available(this)) {
-            ui.post(() -> setStatus("بحوّل الصوت...", MUTED));
-            File audio = AudioExtractor.extractTo(this, out, dir, null, want);
-            if (audio != null && audio.isFile() && audio.length() > 1024) {
-                out = audio;
-                converted = true;
-            }
-        }
-
         String ext = extensionOf(out.getName());
         String title = titleOf(out.getName());
         Uri uri = publish(out, ext, out.getName());
         addRecord(title, out.getName(), out.length(), uri);
         final long size = out.length();
-        final boolean didConvert = converted;
-        final boolean wasVideoFile = isVideoFile;
         final String extFinal = ext;
-        final String wantFinal = want == null ? "" : want;
         ui.post(() -> {
             setWorking(false, "");
             lastUri = uri;
-            if (didConvert && wasVideoFile && !"mp4".equals(wantFinal)) {
-                showResult("نزّل الفيديو وحوّله صوت: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
-            } else if (didConvert) {
-                showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
-            } else if (!wantFinal.isEmpty()) {
-                showResult("نزّل الصوت بصيغة " + extFinal + " (" + human(size) + ") — التحويل لـ" + wantFinal + " مش متاح على الجهاز ده.\nاتحفظ في مجلد Download/نزل", OK);
-            } else {
-                showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
-            }
+            showResult("خلص: " + title + "\n" + human(size) + " (" + extFinal + ") — اتحفظ في Download/نزل", OK);
             if (uri != null) btnOpen.setVisibility(View.VISIBLE);
             setStatus("تم", OK);
             renderList();
@@ -580,8 +555,6 @@ public class MainActivity extends AppCompatActivity {
         req.addOption("--socket-timeout", "30");
         req.addOption("--retries", "5");
         req.addOption("-o", dir.getAbsolutePath() + "/%(title)s [%(id)s].%(ext)s");
-        String ff = ffmpegPath();
-        if (ff != null) req.addOption("--ffmpeg-location", ff);
         if ("mp4".equals(fmt)) {
             req.addOption("-f", "b[ext=mp4]/b");
         } else {
@@ -591,11 +564,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** مسار ffmpeg لو اتنزّل جوّه التطبيق، وإلا null. */
-    private String ffmpegPath() {
-        File f = AudioExtractor.ffmpegBinary(this);
-        return f == null ? null : f.getAbsolutePath();
-    }
-
     private String extensionOf(String name) {
         if (name == null) return "m4a";
         int i = name.lastIndexOf('.');
@@ -768,6 +736,7 @@ public class MainActivity extends AppCompatActivity {
     // ---------- اختيار ملف من الموبايل ----------
 
     private void pickFile() {
+        pickStep("فتحت الملفات…");
         try {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -775,53 +744,129 @@ public class MainActivity extends AppCompatActivity {
             i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "audio/*"});
             startActivityForResult(i, REQ_PICK);
         } catch (Throwable t) {
-            toast("مش قادر أفتح ملفات التليفون: " + describe(t));
+            pickStep("OPEN_DOCUMENT مش متاح (" + describe(t) + ") — بجرّب منتقي تاني…");
+            try {
+                Intent i2 = new Intent(Intent.ACTION_GET_CONTENT);
+                i2.addCategory(Intent.CATEGORY_OPENABLE);
+                i2.setType("*/*");
+                i2.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "audio/*"});
+                startActivityForResult(Intent.createChooser(i2, "اختار ملف"), REQ_PICK);
+            } catch (Throwable t2) {
+                pickStep("فشل فتح ملفات التليفون: " + describe(t2));
+                showResult("مش قادر أفتح ملفات التليفون على الجهاز ده.\n" + describe(t2), ERR);
+            }
         }
     }
 
+    /** سطر الحالة تحت الزرار الأخضر: آخر خطوات وصلها التطبيق. */
+    private void pickStep(String step) {
+        ui.post(() -> {
+            if (tvPick == null) return;
+            pickLog.addLast(step);
+            while (pickLog.size() > 4) pickLog.removeFirst();
+            StringBuilder sb = new StringBuilder();
+            for (String x : pickLog) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append("• ").append(x);
+            }
+            tvPick.setText(sb.toString());
+            tvPick.setVisibility(View.VISIBLE);
+        });
+    }
+
     private void handlePickedFile(int resultCode, Intent data) {
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return;
-        final Uri uri = data.getData();
+        pickStep("رجعت من الملفات (نتيجة " + resultCode + ")");
+
+        Uri uri = null;
+        try {
+            if (data != null && data.getData() != null) {
+                uri = data.getData();
+            } else if (data != null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                uri = data.getClipData().getItemAt(0).getUri();
+                pickStep("الملف جه من ClipData");
+            }
+        } catch (Throwable t) {
+            pickStep("قراءة الـURI فشلت: " + describe(t));
+        }
+
+        if (resultCode != Activity.RESULT_OK) {
+            pickStep(resultCode == Activity.RESULT_CANCELED ? "اتلغى من المنتقي" : "المنتقي رجّع نتيجة " + resultCode);
+            return;
+        }
+        if (uri == null) {
+            pickStep("المنتقي رجّع من غير ملف");
+            showResult("منتقي الملفات رجّع من غير ملف (نتيجة " + resultCode + ").\nجرّب تاني واختار الفيديو من «التنزيلات» أو «الفيديوهات».", ERR);
+            return;
+        }
+
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Throwable ignored) {
+        }
+
+        final Uri furi = uri;
         final String shown = displayNameOf(uri);
+        long size = 0;
+        try {
+            size = sizeOf(uri);
+        } catch (Throwable ignored) {
+        }
+        pickStep("الملف: " + shown + (size > 0 ? " (" + human(size) + ")" : ""));
+
         setWorking(true, "pick");
         setStatus("بستخرج الصوت من الملف...", MUTED);
+
         new Thread(() -> {
-            File in = null;
             try {
-                in = copyToCache(uri);
                 File dir = new File(getExternalFilesDir(null), "dl");
                 if (!dir.exists()) dir.mkdirs();
-                String base = shown;
-                int dot = base.lastIndexOf('.');
-                if (dot > 0) base = base.substring(0, dot);
-                File out = AudioExtractor.extract(this, in, dir, base);
-                if (out == null) {
-                    throw new UserFacingException("مقدرتش أستخرج الصوت من الملف ده.\nجرّب فيديو تاني، وتأكد إن الملف سليم ومش محمي.");
+                pickStep("بدأت الاستخراج…");
+                AudioExtractor.Result r = AudioExtractor.extract(this, furi, shown, dir);
+                if (r.file == null) {
+                    final String e = r.error == null ? "مقدرتش أستخرج الصوت." : r.error;
+                    ui.post(() -> {
+                        setWorking(false, "");
+                        pickStep("فشل: " + e);
+                        showResult("مقدرتش أستخرج الصوت من الملف ده.\n" + e, ERR);
+                        setStatus("فشل", ERR);
+                    });
+                    return;
                 }
-                String name = out.getName();
-                Uri saved = publish(out, extensionOf(name), name);
-                addRecord(titleOf(name), name, out.length(), saved);
-                final long size = out.length();
+                String name = r.file.getName();
+                Uri saved = publish(r.file, extensionOf(name), name);
+                addRecord(titleOf(name), name, r.file.length(), saved);
+                final long sz = r.file.length();
                 final String title = titleOf(name);
                 ui.post(() -> {
                     setWorking(false, "");
                     lastUri = saved;
-                    showResult("استخرجت الصوت: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
+                    pickStep("خلص: " + name);
+                    showResult("استخرجت الصوت: " + title + "\n" + human(sz) + " — اتحفظ في Download/نزل", OK);
                     if (saved != null) btnOpen.setVisibility(View.VISIBLE);
                     setStatus("تم", OK);
                     renderList();
                 });
             } catch (Throwable t) {
-                final String msg = t instanceof UserFacingException ? t.getMessage() : describe(t);
+                final String msg = describe(t);
                 ui.post(() -> {
                     setWorking(false, "");
-                    showResult(msg, ERR);
+                    pickStep("فشل: " + msg);
+                    showResult("حصل خطأ وأنا بستخرج الصوت:\n" + msg, ERR);
                     setStatus("فشل", ERR);
                 });
-            } finally {
-                if (in != null) in.delete();
             }
         }).start();
+    }
+
+    private long sizeOf(Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                if (idx >= 0 && !c.isNull(idx)) return c.getLong(idx);
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
     }
 
     private File copyToCache(Uri uri) throws Exception {

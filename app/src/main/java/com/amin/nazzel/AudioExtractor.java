@@ -1,172 +1,143 @@
 package com.amin.nazzel;
 
 import android.content.Context;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
+import android.net.Uri;
 
 import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
+import java.nio.ByteBuffer;
 
 /**
- * يستخرج/يحوّل الصوت باستخدام ffmpeg المدمج في التطبيق نفسه (مش ffmpeg بتاع yt-dlp).
- * بيدّي المسار للمكتبة اللي جوه الـAPK (libffmpeg.so) وبيظبط LD_LIBRARY_PATH
- * على مكتبات ffmpeg اللي بتتفك في مجلد التطبيق.
+ * يسحب تراك الصوت من أي فيديو (أو ملف صوت) ويحفظه m4a **من غير إعادة ترميز**،
+ * باستخدام MediaExtractor + MediaMuxer اللي جوه أندرويد نفسه (من غير ffmpeg).
  */
 public final class AudioExtractor {
 
-    private static volatile Process current;
+    public static final class Result {
+        public final File file;
+        public final String error;
+
+        Result(File file, String error) {
+            this.file = file;
+            this.error = error;
+        }
+    }
 
     private AudioExtractor() {
     }
 
-    /** يوقف التحويل الجاري (زرار «إيقاف»). */
+    /** مفيش عملية تحويل جارية بنوقفها هنا، بس بنسيب النداء شغال. */
     public static void cancel() {
+    }
+
+    public static Result extract(Context ctx, Uri uri, String displayName, File outDir) {
+        MediaExtractor ex = null;
         try {
-            Process p = current;
-            if (p != null) p.destroy();
-        } catch (Throwable ignored) {
-        }
-    }
-
-    /** المسار التنفيذي لـffmpeg، أو null لو مش موجود. */
-    public static File ffmpegBinary(Context ctx) {
-        try {
-            File f = new File(ctx.getApplicationInfo().nativeLibraryDir, "libffmpeg.so");
-            if (f.isFile()) return f;
-        } catch (Throwable ignored) {
-        }
-        try {
-            File dir = ffmpegDir(ctx);
-            if (dir != null) {
-                File direct = new File(dir, "ffmpeg");
-                if (direct.isFile()) return direct;
-                File[] list = dir.listFiles();
-                if (list != null) {
-                    for (File x : list) {
-                        if (x.isFile() && x.getName().toLowerCase().contains("ffmpeg")) return x;
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    /** مجلد ffmpeg اللي المكتبة بتفك فيه الملفات (usr/lib). */
-    private static File ffmpegDir(Context ctx) {
-        try {
-            File base = new File(ctx.getNoBackupFilesDir(), "youtubedl-android");
-            File packages = new File(base, "packages");
-            File ff = new File(packages, "ffmpeg");
-            if (ff.isDirectory()) return ff;
-            if (packages.isDirectory()) {
-                File[] list = packages.listFiles();
-                if (list != null) {
-                    for (File x : list) {
-                        if (x.isDirectory() && x.getName().toLowerCase().contains("ffmpeg")) return x;
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    /** مجلد مكتبات ffmpeg المشتركة (LD_LIBRARY_PATH). */
-    private static String libPath(Context ctx) {
-        File dir = ffmpegDir(ctx);
-        if (dir != null) {
-            File lib = new File(dir, "usr/lib");
-            if (lib.isDirectory()) return lib.getAbsolutePath();
-            File lib2 = new File(dir, "lib");
-            if (lib2.isDirectory()) return lib2.getAbsolutePath();
-        }
-        return null;
-    }
-
-    public static boolean available(Context ctx) {
-        return ffmpegBinary(ctx) != null;
-    }
-
-    /** بيحوّل لأي صيغة (mp3 / m4a / wav). لو targetExt فاضي: mp3 الأول وبعدها m4a. */
-    public static File extractTo(Context ctx, File in, File outDir, String nameBase, String targetExt) {
-        if (targetExt != null && !targetExt.isEmpty()) {
-            return convert(ctx, in, outDir, nameBase, targetExt);
-        }
-        File mp3 = convert(ctx, in, outDir, nameBase, "mp3");
-        if (mp3 != null) return mp3;
-        return convert(ctx, in, outDir, nameBase, "m4a");
-    }
-
-    /** توافق مع النداء القديم. */
-    public static File extract(Context ctx, File in, File outDir) {
-        return extractTo(ctx, in, outDir, null, null);
-    }
-
-    public static File extract(Context ctx, File in, File outDir, String nameBase) {
-        return extractTo(ctx, in, outDir, nameBase, null);
-    }
-
-    private static File convert(Context ctx, File in, File outDir, String nameBase, String ext) {
-        File ff = ffmpegBinary(ctx);
-        if (ff == null || in == null || !in.isFile() || outDir == null) return null;
-        if (!outDir.exists()) outDir.mkdirs();
-
-        String base = nameBase;
-        if (base == null || base.trim().isEmpty()) {
-            base = in.getName();
-            int dot = base.lastIndexOf('.');
-            if (dot > 0) base = base.substring(0, dot);
-        }
-        base = base.replaceAll("[\\\\/:*?\"<>|]+", " ").trim();
-        if (base.isEmpty()) base = "صوت";
-        if (base.length() > 80) base = base.substring(0, 80).trim();
-
-        File out = new File(outDir, base + "." + ext);
-        try {
-            if (out.exists()) out.delete();
-            List<String> cmd = new ArrayList<>();
-            cmd.add(ff.getAbsolutePath());
-            cmd.add("-y");
-            cmd.add("-i");
-            cmd.add(in.getAbsolutePath());
-            cmd.add("-vn");
-            if ("mp3".equals(ext)) {
-                cmd.add("-c:a");
-                cmd.add("libmp3lame");
-                cmd.add("-q:a");
-                cmd.add("2");
-            } else if ("wav".equals(ext)) {
-                cmd.add("-c:a");
-                cmd.add("pcm_s16le");
-            } else {
-                cmd.add("-c:a");
-                cmd.add("aac");
-                cmd.add("-b:a");
-                cmd.add("192k");
-            }
-            cmd.add(out.getAbsolutePath());
-
-            ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
+            ex = new MediaExtractor();
+            ex.setDataSource(ctx, uri, null);
+            return copy(ex, displayName, outDir);
+        } catch (Throwable t) {
+            return new Result(null, "قراءة الملف فشلت: " + cls(t) + " " + msg(t));
+        } finally {
             try {
-                Map<String, String> env = pb.environment();
-                String libs = libPath(ctx);
-                if (libs != null) {
-                    String old = env.get("LD_LIBRARY_PATH");
-                    env.put("LD_LIBRARY_PATH", old == null || old.isEmpty() ? libs : libs + ":" + old);
-                }
-                env.put("HOME", ctx.getCacheDir().getAbsolutePath());
-                env.put("TMPDIR", ctx.getCacheDir().getAbsolutePath());
+                if (ex != null) ex.release();
             } catch (Throwable ignored) {
             }
-            Process p = pb.start();
-            current = p;
-            p.waitFor();
-            current = null;
-            if (out.isFile() && out.length() > 1024) return out;
-            out.delete();
-        } catch (Throwable ignored) {
         }
-        return null;
+    }
+
+    public static Result extract(Context ctx, File in, String displayName, File outDir) {
+        MediaExtractor ex = null;
+        try {
+            ex = new MediaExtractor();
+            ex.setDataSource(in.getAbsolutePath());
+            return copy(ex, displayName, outDir);
+        } catch (Throwable t) {
+            return new Result(null, "قراءة الملف فشلت: " + cls(t) + " " + msg(t));
+        } finally {
+            try {
+                if (ex != null) ex.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static Result copy(MediaExtractor ex, String displayName, File outDir) {
+        if (outDir == null) return new Result(null, "مجلد الحفظ مش متاح.");
+        if (!outDir.exists()) outDir.mkdirs();
+
+        MediaMuxer mux = null;
+        File out = null;
+        try {
+            int track = -1;
+            MediaFormat fmt = null;
+            int count = ex.getTrackCount();
+            for (int i = 0; i < count; i++) {
+                MediaFormat f = ex.getTrackFormat(i);
+                String mime = f.containsKey(MediaFormat.KEY_MIME) ? f.getString(MediaFormat.KEY_MIME) : null;
+                if (mime != null && mime.startsWith("audio/")) {
+                    track = i;
+                    fmt = f;
+                    break;
+                }
+            }
+            if (track < 0) {
+                return new Result(null, "الملف ده مفيهوش تراك صوت (فيديو من غير صوت).");
+            }
+            ex.selectTrack(track);
+
+            String base = displayName;
+            if (base == null || base.trim().isEmpty()) base = "صوت";
+            int dot = base.lastIndexOf('.');
+            if (dot > 0) base = base.substring(0, dot);
+            base = base.replaceAll("[\\\\/:*?\"<>|]+", " ").trim();
+            if (base.isEmpty()) base = "صوت";
+            if (base.length() > 80) base = base.substring(0, 80).trim();
+
+            out = new File(outDir, base + ".m4a");
+            if (out.exists()) out.delete();
+
+            mux = new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            int dst = mux.addTrack(fmt);
+            mux.start();
+
+            ByteBuffer buf = ByteBuffer.allocate(1024 * 1024);
+            android.media.MediaCodec.BufferInfo info = new android.media.MediaCodec.BufferInfo();
+            while (true) {
+                int size = ex.readSampleData(buf, 0);
+                if (size < 0) break;
+                info.offset = 0;
+                info.size = size;
+                info.presentationTimeUs = ex.getSampleTime();
+                info.flags = ex.getSampleFlags();
+                mux.writeSampleData(dst, buf, info);
+                ex.advance();
+            }
+            mux.stop();
+            mux.release();
+            mux = null;
+
+            if (out.isFile() && out.length() > 1024) return new Result(out, null);
+            return new Result(null, "الملف طلع فاضي بعد الاستخراج.");
+        } catch (Throwable t) {
+            return new Result(null, "فشل استخراج الصوت: " + cls(t) + " " + msg(t));
+        } finally {
+            try {
+                if (mux != null) mux.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static String cls(Throwable t) {
+        return t == null ? "" : t.getClass().getSimpleName();
+    }
+
+    private static String msg(Throwable t) {
+        if (t == null) return "";
+        String m = t.getMessage();
+        return m == null ? "" : m;
     }
 }
