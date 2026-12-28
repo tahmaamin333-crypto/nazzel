@@ -62,11 +62,17 @@ jobs:
                   applicationId 'com.amin.nazzel'
                   minSdk 24
                   targetSdk 34
-                  versionCode 4
-                  versionName '1.3'
+                  versionCode 5
+                  versionName '1.4'
+                  buildConfigField "String", "BRIDGE_URL", '""'
+
                   ndk {
                       abiFilters 'arm64-v8a', 'armeabi-v7a'
                   }
+              }
+
+              buildFeatures {
+                  buildConfig true
               }
 
               compileOptions {
@@ -99,6 +105,9 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
               <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission
                   android:name="android.permission.WRITE_EXTERNAL_STORAGE"
                   android:maxSdkVersion="28" />
@@ -122,6 +131,11 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+
+                  <service
+                      android:name=".CaptureService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaProjection" />
               </application>
           </manifest>
           APPFILE4
@@ -159,14 +173,17 @@ jobs:
           package com.amin.nazzel;
 
           import android.Manifest;
+          import android.app.Activity;
           import android.content.ClipData;
           import android.content.ClipboardManager;
           import android.content.ContentValues;
+          import android.content.Intent;
           import android.content.pm.PackageManager;
           import android.graphics.Color;
           import android.graphics.Typeface;
           import android.graphics.drawable.GradientDrawable;
           import android.media.MediaScannerConnection;
+          import android.media.projection.MediaProjectionManager;
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
@@ -195,6 +212,9 @@ jobs:
           import com.yausername.youtubedl_android.YoutubeDLRequest;
           import com.yausername.youtubedl_android.YoutubeDLResponse;
 
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
           import java.io.File;
           import java.io.FileInputStream;
           import java.io.FileOutputStream;
@@ -202,6 +222,7 @@ jobs:
           import java.io.OutputStream;
           import java.net.HttpURLConnection;
           import java.net.URL;
+          import java.util.List;
 
           import kotlin.Unit;
           import kotlin.jvm.functions.Function3;
@@ -216,28 +237,36 @@ jobs:
               private static final int ERR = 0xFFFF6B6B;
               private static final int OK = 0xFF3DDC84;
 
+              private static final int REQ_PROJECTION = 4242;
+              private static final int REQ_STORAGE = 7;
+
               private EditText etUrl;
               private Spinner spFormat;
               private Button btnGo;
+              private Button btnStop;
               private Button btnOpen;
               private Button btnCopy;
+              private Button btnRecord;
               private ProgressBar pb;
               private TextView tvStatus;
               private TextView tvResult;
               private TextView tvEngine;
+              private LinearLayout list;
 
               private final Handler ui = new Handler(Looper.getMainLooper());
               private volatile boolean busy = false;
               private volatile boolean engineReady = false;
+              private volatile boolean stopRequested = false;
               private volatile String lastLine = "";
               private String lastError = "";
               private Uri lastUri = null;
+              private String phase = "";
+              private String serverRunId = "";
+              private HttpURLConnection activeHttp = null;
               private final String processId = "nazzel";
 
               private final Function3<Float, Long, String, Unit> progressCallback = (progress, eta, line) -> {
-                  if (line != null && !line.trim().isEmpty()) {
-                      lastLine = line.trim();
-                  }
+                  if (line != null && !line.trim().isEmpty()) lastLine = line.trim();
                   final float p = progress == null ? -1f : progress;
                   final String shown = lastLine;
                   ui.post(() -> {
@@ -246,7 +275,7 @@ jobs:
                           pb.setProgress((int) p);
                       }
                       if (!shown.isEmpty()) {
-                          tvStatus.setText(shown.length() > 220 ? shown.substring(shown.length() - 220) : shown);
+                          tvStatus.setText(shown.length() > 200 ? shown.substring(shown.length() - 200) : shown);
                       }
                   });
                   return Unit.INSTANCE;
@@ -256,8 +285,11 @@ jobs:
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
                   buildUi();
+                  renderList();
                   initEngine();
               }
+
+              // ---------- واجهة ----------
 
               private int dp(int v) {
                   return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
@@ -279,10 +311,18 @@ jobs:
                   return t;
               }
 
-              private LinearLayout.LayoutParams lp(int w, int h, int l, int t, int r, int b) {
+              private LinearLayout.LayoutParams lp(int w, int h, int t, int b) {
                   LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
-                  p.setMargins(l, t, r, b);
+                  p.setMargins(0, t, 0, b);
                   return p;
+              }
+
+              private Button button(String text, int color) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setTextColor(Color.WHITE);
+                  b.setBackground(box(color, 14));
+                  return b;
               }
 
               private void buildUi() {
@@ -293,14 +333,14 @@ jobs:
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
                   root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-                  root.setPadding(dp(20), dp(28), dp(20), dp(28));
+                  root.setPadding(dp(20), dp(26), dp(20), dp(26));
                   root.setBackgroundColor(BG);
 
-                  root.addView(label("نزل أي فيديو أو صوت من هنا", 23, TEXT, true), lp(-1, -2, 0, 0, 0, 6));
-                  root.addView(label("الصق رابط الفيديو أو الأغنية، اختار الصيغة، واضغط نزّل.", 14, MUTED, false), lp(-1, -2, 0, 0, 0, 10));
+                  root.addView(label("نزل أي فيديو أو صوت من هنا", 23, TEXT, true), lp(-1, -2, 0, 6));
+                  root.addView(label("الصق الرابط أو نص المشاركة، اختار الصيغة، واضغط نزّل.", 14, MUTED, false), lp(-1, -2, 0, 8));
 
                   tvEngine = label("المحرك: بيتجهّز...", 12, MUTED, false);
-                  root.addView(tvEngine, lp(-1, -2, 0, 0, 0, 16));
+                  root.addView(tvEngine, lp(-1, -2, 0, 14));
 
                   etUrl = new EditText(this);
                   etUrl.setHint("https://...");
@@ -312,68 +352,71 @@ jobs:
                   etUrl.setMaxLines(5);
                   etUrl.setHorizontallyScrolling(false);
                   etUrl.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
-                  etUrl.setInputType(InputType.TYPE_CLASS_TEXT
-                          | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                          | InputType.TYPE_TEXT_VARIATION_URI);
+                  etUrl.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_VARIATION_URI);
                   etUrl.setBackground(box(CARD, 14));
                   etUrl.setPadding(dp(14), dp(14), dp(14), dp(14));
-                  root.addView(etUrl, lp(-1, -2, 0, 0, 0, 14));
+                  root.addView(etUrl, lp(-1, -2, 0, 14));
 
                   spFormat = new Spinner(this);
-                  ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                          new String[]{"MP3 — صوت", "WAV — صوت بجودة عالية", "MP4 — فيديو"});
-                  spFormat.setAdapter(ad);
+                  spFormat.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                          new String[]{"MP3 — صوت", "WAV — صوت بجودة عالية", "MP4 — فيديو"}));
                   spFormat.setBackground(box(CARD, 14));
                   spFormat.setPadding(dp(10), dp(6), dp(10), dp(6));
-                  root.addView(spFormat, lp(-1, dp(56), 0, 0, 0, 14));
+                  root.addView(spFormat, lp(-1, dp(56), 0, 14));
 
-                  btnGo = new Button(this);
-                  btnGo.setText("نزّل");
+                  btnGo = button("نزّل", ACCENT);
                   btnGo.setTextSize(16);
-                  btnGo.setTextColor(Color.WHITE);
                   btnGo.setTypeface(Typeface.DEFAULT_BOLD);
-                  btnGo.setBackground(box(ACCENT, 14));
-                  btnGo.setEnabled(false);
                   btnGo.setOnClickListener(v -> startDownload());
-                  root.addView(btnGo, lp(-1, dp(54), 0, 0, 0, 18));
+                  root.addView(btnGo, lp(-1, dp(54), 0, 10));
+
+                  btnStop = button("إيقاف", 0xFFB03A3A);
+                  btnStop.setVisibility(View.GONE);
+                  btnStop.setOnClickListener(v -> requestStop());
+                  root.addView(btnStop, lp(-1, dp(48), 0, 14));
 
                   pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
                   pb.setMax(100);
                   pb.setVisibility(View.GONE);
-                  root.addView(pb, lp(-1, dp(10), 0, 0, 0, 10));
+                  root.addView(pb, lp(-1, dp(10), 0, 10));
 
                   tvStatus = label("", 12, MUTED, false);
                   tvStatus.setTextIsSelectable(true);
-                  root.addView(tvStatus, lp(-1, -2, 0, 0, 0, 10));
+                  root.addView(tvStatus, lp(-1, -2, 0, 8));
 
                   tvResult = label("", 14, TEXT, false);
                   tvResult.setTextIsSelectable(true);
                   tvResult.setVisibility(View.GONE);
-                  root.addView(tvResult, lp(-1, -2, 0, 0, 0, 10));
+                  root.addView(tvResult, lp(-1, -2, 0, 8));
 
-                  btnOpen = new Button(this);
-                  btnOpen.setText("افتح الملف");
-                  btnOpen.setTextColor(Color.WHITE);
-                  btnOpen.setBackground(box(0xFF2A3A52, 14));
+                  btnOpen = button("افتح الملف", 0xFF2A3A52);
                   btnOpen.setVisibility(View.GONE);
                   btnOpen.setOnClickListener(v -> openLast());
-                  root.addView(btnOpen, lp(-1, dp(50), 0, 0, 0, 8));
+                  root.addView(btnOpen, lp(-1, dp(48), 0, 8));
 
-                  btnCopy = new Button(this);
-                  btnCopy.setText("انسخ رسالة الخطأ");
-                  btnCopy.setTextColor(Color.WHITE);
-                  btnCopy.setBackground(box(0xFF7A2E2E, 14));
+                  btnCopy = button("انسخ رسالة الخطأ", 0xFF7A2E2E);
                   btnCopy.setVisibility(View.GONE);
                   btnCopy.setOnClickListener(v -> copyError());
-                  root.addView(btnCopy, lp(-1, dp(48), 0, 0, 0, 8));
+                  root.addView(btnCopy, lp(-1, dp(46), 0, 8));
 
-                  Button btnUpdate = new Button(this);
-                  btnUpdate.setText("تحديث المحرك");
+                  root.addView(label("", 10, MUTED, false), lp(-1, dp(8), 0, 0));
+
+                  btnRecord = button("سجّل الصوت من الموقع", 0xFF4A3A7A);
+                  btnRecord.setOnClickListener(v -> startRecording());
+                  root.addView(btnRecord, lp(-1, dp(50), 0, 6));
+                  root.addView(label("التسجيل بيشتغل بس وهو شغال قدامك، والجودة على قد اللي بيتشغّل — وده تسجيل مش تنزيل.",
+                          11, MUTED, false), lp(-1, -2, 0, 14));
+
+                  root.addView(label("اللي اتنزّل", 16, TEXT, true), lp(-1, -2, 0, 8));
+                  list = new LinearLayout(this);
+                  list.setOrientation(LinearLayout.VERTICAL);
+                  root.addView(list, lp(-1, -2, 0, 12));
+
+                  Button btnUpdate = button("تحديث المحرك", 0x00000000);
                   btnUpdate.setTextSize(12);
                   btnUpdate.setTextColor(MUTED);
-                  btnUpdate.setBackground(box(0x00000000, 0));
                   btnUpdate.setOnClickListener(v -> updateEngine(true));
-                  root.addView(btnUpdate, lp(-1, dp(44), 0, 0, 0, 0));
+                  root.addView(btnUpdate, lp(-1, dp(44), 0, 0));
 
                   scroll.addView(root);
                   setContentView(scroll);
@@ -388,6 +431,20 @@ jobs:
                   tvStatus.setText(s);
               }
 
+              private void setWorking(boolean working, String phaseName) {
+                  busy = working;
+                  phase = working ? phaseName : "";
+                  btnStop.setVisibility(working ? View.VISIBLE : View.GONE);
+                  btnGo.setVisibility(working ? View.GONE : View.VISIBLE);
+                  pb.setVisibility(working ? View.VISIBLE : View.GONE);
+                  if (working) {
+                      pb.setIndeterminate(true);
+                      pb.setProgress(0);
+                  }
+              }
+
+              // ---------- المحرك ----------
+
               private String version() {
                   try {
                       String v = YoutubeDL.getInstance().versionName(getApplicationContext());
@@ -399,16 +456,12 @@ jobs:
 
               private void showEngine() {
                   String v = version();
-                  if (v.isEmpty()) {
-                      tvEngine.setText("المحرك: جاهز");
-                  } else {
-                      tvEngine.setText(v.toLowerCase().startsWith("yt-dlp") ? "المحرك: " + v : "المحرك: yt-dlp " + v);
-                  }
+                  if (v.isEmpty()) tvEngine.setText("المحرك: جاهز");
+                  else tvEngine.setText(v.toLowerCase().startsWith("yt-dlp") ? "المحرك: " + v : "المحرك: yt-dlp " + v);
               }
 
               private void initEngine() {
                   setStatus("بجهّز المحرك... أول مرة بتاخد شوية ثواني", MUTED);
-                  btnGo.setEnabled(true);
                   engineReady = false;
                   new Thread(() -> {
                       try {
@@ -417,26 +470,23 @@ jobs:
                               showEngine();
                               setStatus("بحدّث المحرك لأحدث نسخة...", MUTED);
                           });
-                          String updateNote = "المحرك محدّث";
+                          String note = "المحرك محدّث";
                           try {
                               YoutubeDL.getInstance().updateYoutubeDL(getApplicationContext(), YoutubeDL.UpdateChannel._STABLE);
                           } catch (Throwable t) {
-                              updateNote = "التحديث ماحصلش (" + describe(t) + ") — هينزّل بالمحرك الحالي";
+                              note = "التحديث ماحصلش (" + describe(t) + ") — هينزّل بالمحرك الحالي";
                           }
-                          final String note = updateNote;
+                          final String n = note;
                           ui.post(() -> {
                               showEngine();
-                              setStatus(note, OK);
+                              setStatus(n, OK);
                               engineReady = true;
-                              btnGo.setEnabled(true);
                           });
                       } catch (Throwable t) {
                           final String msg = describe(t);
                           ui.post(() -> {
                               tvEngine.setText("المحرك: فشل التجهيز");
                               setStatus("المحرك مشتغلش: " + msg, ERR);
-                              engineReady = false;
-                              btnGo.setEnabled(true);
                           });
                       }
                   }).start();
@@ -444,7 +494,7 @@ jobs:
 
               private void updateEngine(boolean manual) {
                   if (busy) {
-                      toast("فيه تنزيل شغال دلوقتي");
+                      toast("فيه عملية شغالة دلوقتي");
                       return;
                   }
                   if (manual) setStatus("بحدّث المحرك...", MUTED);
@@ -454,13 +504,11 @@ jobs:
                           ui.post(() -> {
                               showEngine();
                               if (manual) setStatus("المحرك محدّث", OK);
-                              btnGo.setEnabled(true);
                           });
                       } catch (Throwable t) {
                           final String msg = describe(t);
                           ui.post(() -> {
                               if (manual) setStatus("التحديث ماقدرش يكمل: " + msg, ERR);
-                              btnGo.setEnabled(true);
                           });
                       }
                   }).start();
@@ -473,6 +521,8 @@ jobs:
                   return m;
               }
 
+              // ---------- التنزيل ----------
+
               private String hostOf(String url) {
                   try {
                       String h = Uri.parse(url).getHost();
@@ -482,42 +532,15 @@ jobs:
                   }
               }
 
-              /** Follows redirects for short links (on.soundcloud.com, bit.ly, fb.watch...) before handing it to the engine. */
-              private String resolveFinal(String url) {
-                  HttpURLConnection c = null;
-                  try {
-                      c = (HttpURLConnection) new URL(url).openConnection();
-                      c.setInstanceFollowRedirects(true);
-                      c.setConnectTimeout(15000);
-                      c.setReadTimeout(15000);
-                      c.setRequestProperty("User-Agent",
-                              "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36");
-                      c.setRequestMethod("GET");
-                      c.connect();
-                      int code = c.getResponseCode();
-                      String finalUrl = c.getURL().toString();
-                      if (code >= 200 && finalUrl != null && finalUrl.startsWith("http")) return finalUrl;
-                      return url;
-                  } catch (Throwable t) {
-                      return url;
-                  } finally {
-                      if (c != null) {
-                          try {
-                              c.disconnect();
-                          } catch (Throwable ignored) {
-                          }
-                      }
-                  }
+              private boolean isSuno(String url) {
+                  String h = hostOf(url).toLowerCase();
+                  return h.contains("suno.com") || h.contains("suno.ai");
               }
 
               private void startDownload() {
-                  if (busy) {
-                      toast("فيه تنزيل شغال دلوقتي");
-                      return;
-                  }
+                  if (busy) return;
                   if (!engineReady) {
                       toast("المحرك لسه بيجهّز، استنى ثانية وجرب تاني");
-                      setStatus("المحرك لسه بيجهّز...", MUTED);
                       return;
                   }
                   final String pasted = etUrl.getText().toString().trim();
@@ -525,26 +548,20 @@ jobs:
                       toast("حط الرابط الأول");
                       return;
                   }
-                  java.util.List<String> found = UrlExtract.all(pasted);
+                  List<String> found = UrlExtract.all(pasted);
                   if (found.isEmpty()) {
-                      tvResult.setVisibility(View.VISIBLE);
-                      tvResult.setTextColor(ERR);
-                      tvResult.setText("مفيش رابط في الكلام اللي لصقته.\nانسخ الرابط نفسه من زرار المشاركة وارجع الصقه.");
-                      setStatus("مفيش رابط في النص", ERR);
+                      showResult("مفيش رابط في الكلام اللي لصقته.\nانسخ الرابط نفسه من زرار المشاركة وارجع الصقه.", ERR);
                       return;
                   }
                   final String rawUrl = found.get(0);
                   etUrl.setText(rawUrl);
-                  if (found.size() > 1) {
-                      setStatus("لقيت " + found.size() + " روابط، هينزّل الأول: " + rawUrl, MUTED);
-                  } else if (!rawUrl.equals(pasted)) {
-                      setStatus("الرابط اللي هينزّله: " + rawUrl, MUTED);
-                  }
-                  if (Build.VERSION.SDK_INT < 29
-                          && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                          != PackageManager.PERMISSION_GRANTED) {
-                      ActivityCompat.requestPermissions(this,
-                              new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 7);
+                  if (found.size() > 1) setStatus("لقيت " + found.size() + " روابط، هينزّل الأول: " + rawUrl, MUTED);
+                  else if (!rawUrl.equals(pasted)) setStatus("الرابط اللي هينزّله: " + rawUrl, MUTED);
+
+                  if (isSuno(rawUrl)) {
+                      showResult("سونو مش موقع تنزيل: ملفاته مشفّرة ومش بنكسر التشفير.\n"
+                              + "البديل: افتح الأغنية في سونو وشغّلها، وارجع هنا واضغط «سجّل الصوت من الموقع» — هيسجّل اللي بيتشغّل.", MUTED);
+                      setStatus("استخدم التسجيل مع سونو", MUTED);
                       return;
                   }
 
@@ -554,108 +571,409 @@ jobs:
                   else if (pos == 1) fmt = "wav";
                   else fmt = "mp3";
 
-                  busy = true;
-                  lastUri = null;
+                  if (Build.VERSION.SDK_INT < 29
+                          && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
+                      return;
+                  }
+
+                  stopRequested = false;
+                  serverRunId = "";
                   lastLine = "";
                   lastError = "";
-                  btnGo.setEnabled(false);
-                  btnOpen.setVisibility(View.GONE);
                   btnCopy.setVisibility(View.GONE);
+                  btnOpen.setVisibility(View.GONE);
                   tvResult.setVisibility(View.GONE);
-                  pb.setVisibility(View.VISIBLE);
-                  pb.setIndeterminate(true);
-                  pb.setProgress(0);
+                  setWorking(true, "direct");
                   setStatus("بجهّز الرابط...", MUTED);
 
-                  new Thread(() -> {
-                      try {
-                          String url = resolveFinal(rawUrl);
-                          if (!url.equals(rawUrl)) {
-                              ui.post(() -> setStatus("الرابط المختصر اتحوّل لـ: " + url, MUTED));
-                          }
-                          final String finalUrl = url;
-
-                          File dir = new File(getExternalFilesDir(null), "dl");
-                          if (dir.exists()) {
-                              File[] old = dir.listFiles();
-                              if (old != null) for (File f : old) f.delete();
-                          } else {
-                              dir.mkdirs();
-                          }
-
-                          YoutubeDLRequest req = new YoutubeDLRequest(finalUrl);
-                          req.addOption("--no-mtime");
-                          req.addOption("--no-playlist");
-                          req.addOption("--socket-timeout", "30");
-                          req.addOption("--retries", "5");
-                          req.addOption("-o", dir.getAbsolutePath() + "/%(title).80B [%(id)s].%(ext)s");
-                          if ("mp4".equals(fmt)) {
-                              req.addOption("-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b");
-                              req.addOption("--merge-output-format", "mp4");
-                          } else {
-                              req.addOption("-f", "bestaudio/best");
-                              req.addOption("-x");
-                              req.addOption("--audio-format", fmt);
-                              req.addOption("--audio-quality", "0");
-                          }
-
-                          ui.post(() -> setStatus("بدأت التنزيل...", MUTED));
-                          YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req, processId, progressCallback);
-
-                          if (resp != null && resp.getExitCode() != 0) {
-                              String err = resp.getErr();
-                              String tail = tailOf(err, 600);
-                              throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")"
-                                      + (tail.isEmpty() ? "" : "\n" + tail));
-                          }
-
-                          File out = newestFile(dir);
-                          if (out == null) {
-                              String err = resp == null ? "" : tailOf(resp.getErr(), 400);
-                              throw new Exception("التنزيل خلص من غير ملف" + (err.isEmpty() ? "" : "\n" + err));
-                          }
-                          final Uri uri = publish(out, fmt);
-                          final String name = out.getName();
-                          final long size = out.length();
-                          ui.post(() -> {
-                              lastUri = uri;
-                              tvResult.setVisibility(View.VISIBLE);
-                              tvResult.setTextColor(OK);
-                              tvResult.setText("خلص: " + name + "\n" + human(size) + " — اتحفظ في مجلد Download/نزل");
-                              if (uri != null) btnOpen.setVisibility(View.VISIBLE);
-                              setStatus("تم", OK);
-                          });
-                      } catch (Throwable t) {
-                          final String msg = describe(t);
-                          final String site = hostOf(rawUrl);
-                          final String line = lastLine;
-                          ui.post(() -> {
-                              lastError = "الموقع: " + site + "\nالرابط: " + rawUrl + "\nالخطأ: " + msg
-                                      + (line.isEmpty() ? "" : "\nآخر سطر: " + line)
-                                      + "\nإصدار المحرك: " + version();
-                              tvResult.setVisibility(View.VISIBLE);
-                              tvResult.setTextColor(ERR);
-                              tvResult.setText("فشل التنزيل من " + site + "\n" + msg);
-                              btnCopy.setVisibility(View.VISIBLE);
-                              setStatus("وقف", ERR);
-                          });
-                      } finally {
-                          busy = false;
-                          ui.post(() -> {
-                              pb.setVisibility(View.GONE);
-                              pb.setIndeterminate(false);
-                              btnGo.setEnabled(true);
-                          });
-                      }
-                  }).start();
+                  new Thread(() -> directThenServer(rawUrl, fmt)).start();
               }
 
-              private String tailOf(String s, int max) {
-                  if (s == null) return "";
-                  s = s.trim();
-                  if (s.isEmpty()) return "";
-                  if (s.length() > max) s = s.substring(s.length() - max);
-                  return s;
+              private void directThenServer(String rawUrl, String fmt) {
+                  String err = null;
+                  try {
+                      downloadDirect(rawUrl, fmt);
+                      return;
+                  } catch (Throwable t) {
+                      if (stopRequested) {
+                          ui.post(() -> {
+                              setWorking(false, "");
+                              setStatus("اتلغى", MUTED);
+                          });
+                          return;
+                      }
+                      err = describe(t);
+                  }
+                  if (stopRequested) {
+                      ui.post(() -> {
+                          setWorking(false, "");
+                          setStatus("اتلغى", MUTED);
+                      });
+                      return;
+                  }
+                  if (!ServerBridge.configured()) {
+                      final String e = err;
+                      ui.post(() -> {
+                          setWorking(false, "");
+                          showResult("فشل التنزيل المباشر: " + e + "\n\nالجسر مش مضبوط في النسخة دي، فمفيش محاولة تانية.", ERR);
+                          btnCopy.setVisibility(View.VISIBLE);
+                          lastError = e == null ? "" : e;
+                      });
+                      return;
+                  }
+                  try {
+                      ui.post(() -> {
+                          phase = "server";
+                          setStatus("التنزيل المباشر فشل — بجرّب السيرفر...", MUTED);
+                      });
+                      serverFetch(rawUrl, fmt);
+                  } catch (Throwable t) {
+                      final String e2 = describe(t);
+                      ui.post(() -> {
+                          setWorking(false, "");
+                          showResult("فشل التنزيل المباشر: " + err + "\nوفشل السيرفر كمان: " + e2
+                                  + "\n\nتقدر تسجّل الصوت من الموقع بدل التنزيل.", ERR);
+                          btnCopy.setVisibility(View.VISIBLE);
+                          lastError = "مباشر: " + err + "\nسيرفر: " + e2;
+                      });
+                  }
+              }
+
+              private void downloadDirect(String rawUrl, String fmt) throws Exception {
+                  String url = resolveFinal(rawUrl);
+                  if (!url.equals(rawUrl)) ui.post(() -> setStatus("الرابط المختصر اتحوّل لـ: " + url, MUTED));
+
+                  File dir = new File(getExternalFilesDir(null), "dl");
+                  if (dir.exists()) {
+                      File[] old = dir.listFiles();
+                      if (old != null) for (File f : old) f.delete();
+                  } else dir.mkdirs();
+
+                  YoutubeDLRequest req = new YoutubeDLRequest(url);
+                  req.addOption("--no-mtime");
+                  req.addOption("--no-playlist");
+                  req.addOption("--socket-timeout", "30");
+                  req.addOption("--retries", "5");
+                  req.addOption("-o", dir.getAbsolutePath() + "/%(title)s [%(id)s].%(ext)s");
+                  if ("mp4".equals(fmt)) {
+                      req.addOption("-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b");
+                      req.addOption("--merge-output-format", "mp4");
+                  } else {
+                      req.addOption("-f", "bestaudio/best");
+                      req.addOption("-x");
+                      req.addOption("--audio-format", fmt);
+                      req.addOption("--audio-quality", "0");
+                  }
+
+                  ui.post(() -> setStatus("بدأت التنزيل...", MUTED));
+                  YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req, processId, progressCallback);
+
+                  if (stopRequested) {
+                      deleteChildren(dir);
+                      throw new Exception("اتلغى");
+                  }
+                  if (resp != null && resp.getExitCode() != 0) {
+                      throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")\n" + tailOf(resp.getErr(), 500));
+                  }
+                  File out = newestFile(dir);
+                  if (out == null) throw new Exception("التنزيل خلص من غير ملف");
+
+                  String title = titleOf(out.getName());
+                  Uri uri = publish(out, fmt, out.getName());
+                  addRecord(title, out.getName(), out.length(), uri);
+                  final String name = out.getName();
+                  final long size = out.length();
+                  ui.post(() -> {
+                      setWorking(false, "");
+                      lastUri = uri;
+                      showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في مجلد Download/نزل", OK);
+                      if (uri != null) btnOpen.setVisibility(View.VISIBLE);
+                      setStatus("تم", OK);
+                      renderList();
+                  });
+              }
+
+              private void serverFetch(String rawUrl, String fmt) throws Exception {
+                  String startJson = ServerBridge.start(rawUrl, fmt);
+                  String runId = new JSONObject(startJson).optString("run_id", "");
+                  if (runId.isEmpty()) throw new Exception("الجسر مش راجع رقم تشغيل: " + startJson);
+                  serverRunId = runId;
+                  ui.post(() -> setStatus("اتشغّل على السيرفر (تشغيل " + runId + ") — بستنى النتيجة...", MUTED));
+
+                  long deadline = System.currentTimeMillis() + 8 * 60 * 1000L;
+                  while (System.currentTimeMillis() < deadline) {
+                      if (stopRequested) {
+                          try {
+                              ServerBridge.cancel(runId);
+                          } catch (Throwable ignored) {
+                          }
+                          throw new Exception("اتلغى عندك — التشغيل على السيرفر يمكن لسه بيمشي");
+                      }
+                      Thread.sleep(5000);
+                      String pj = ServerBridge.poll(runId);
+                      JSONObject o = new JSONObject(pj);
+                      String state = o.optString("state", "");
+                      if ("done".equals(state)) {
+                          String link = o.optString("link", "");
+                          String title = o.optString("title", "");
+                          long size = o.optLong("size", 0);
+                          if (link.isEmpty()) throw new Exception("التشغيل خلص من غير لينك");
+                          if (title.isEmpty()) title = titleOf(o.optString("asset", "media"));
+                          downloadFromLink(link, title, size);
+                          return;
+                      }
+                      if ("failed".equals(state)) throw new Exception(o.optString("error", "التشغيل فشل على السيرفر"));
+                      String msg = o.optString("status", "");
+                      if (!msg.isEmpty()) ui.post(() -> setStatus(msg, MUTED));
+                  }
+                  throw new Exception("السيرفر خد وقت أطول من ٨ دقايق");
+              }
+
+              private void downloadFromLink(String link, String title, long expected) throws Exception {
+                  ui.post(() -> setStatus("بنزّل الملف من السيرفر...", MUTED));
+                  File dir = new File(getExternalFilesDir(null), "dl");
+                  dir.mkdirs();
+                  String safe = title.replaceAll("[\\\\/:*?\"<>|]+", " ").trim();
+                  if (safe.isEmpty()) safe = "media";
+                  if (safe.length() > 60) safe = safe.substring(0, 60);
+                  String ext = "mp3";
+                  if (link.toLowerCase().contains(".mp4")) ext = "mp4";
+                  else if (link.toLowerCase().contains(".wav")) ext = "wav";
+                  File out = new File(dir, safe + "." + ext);
+
+                  HttpURLConnection c = (HttpURLConnection) new URL(link).openConnection();
+                  activeHttp = c;
+                  c.setConnectTimeout(20000);
+                  c.setReadTimeout(60000);
+                  c.setInstanceFollowRedirects(true);
+                  try {
+                      int code = c.getResponseCode();
+                      if (code != 200) throw new Exception("لينك السيرفر رجّع " + code);
+                      long total = c.getContentLength();
+                      InputStream is = c.getInputStream();
+                      OutputStream os = new FileOutputStream(out);
+                      byte[] buf = new byte[65536];
+                      long got = 0;
+                      int n;
+                      while ((n = is.read(buf)) > 0) {
+                          if (stopRequested) {
+                              os.close();
+                              is.close();
+                              out.delete();
+                              throw new Exception("اتلغى عندك — التشغيل على السيرفر يمكن لسه بيمشي");
+                          }
+                          os.write(buf, 0, n);
+                          got += n;
+                          if (total > 0) {
+                              final int pct = (int) (got * 100 / total);
+                              ui.post(() -> {
+                                  pb.setIndeterminate(false);
+                                  pb.setProgress(pct);
+                              });
+                          }
+                      }
+                      os.close();
+                      is.close();
+                      if (out.length() == 0) throw new Exception("الملف نزل فاضي");
+                  } finally {
+                      activeHttp = null;
+                      c.disconnect();
+                  }
+
+                  Uri uri = publish(out, ext, safe + "." + ext);
+                  addRecord(title, safe + "." + ext, out.length(), uri);
+                  final long size = out.length();
+                  ui.post(() -> {
+                      setWorking(false, "");
+                      lastUri = uri;
+                      showResult("خلص من السيرفر: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
+                      if (uri != null) btnOpen.setVisibility(View.VISIBLE);
+                      setStatus("تم", OK);
+                      renderList();
+                  });
+              }
+
+              private void requestStop() {
+                  stopRequested = true;
+                  setStatus("بوقف...", MUTED);
+                  try {
+                      YoutubeDL.getInstance().destroyProcessById(processId);
+                  } catch (Throwable ignored) {
+                  }
+                  try {
+                      if (activeHttp != null) activeHttp.disconnect();
+                  } catch (Throwable ignored) {
+                  }
+                  if (!serverRunId.isEmpty()) {
+                      new Thread(() -> {
+                          try {
+                              ServerBridge.cancel(serverRunId);
+                              ui.post(() -> setStatus("اتلغى عندك وعند السيرفر", MUTED));
+                          } catch (Throwable t) {
+                              ui.post(() -> setStatus("اتلغى عندك — التشغيل على السيرفر يمكن لسه بيمشي", MUTED));
+                          }
+                      }).start();
+                  }
+              }
+
+              // ---------- التسجيل ----------
+
+              private void startRecording() {
+                  if (Build.VERSION.SDK_INT < 29) {
+                      toast("التسجيل محتاج أندرويد ١٠ أو أحدث");
+                      return;
+                  }
+                  if (CaptureService.active) {
+                      toast("فيه تسجيل شغال بالفعل");
+                      return;
+                  }
+                  MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+                  startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION);
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  if (requestCode != REQ_PROJECTION) return;
+                  if (resultCode != Activity.RESULT_OK || data == null) {
+                      toast("التسجيل محتاج موافقتك على تصريح التسجيل");
+                      return;
+                  }
+                  String name = "تسجيل-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(new java.util.Date());
+                  Intent i = new Intent(this, CaptureService.class);
+                  i.setAction(CaptureService.ACTION_START);
+                  i.putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode);
+                  i.putExtra(CaptureService.EXTRA_RESULT_DATA, data);
+                  i.putExtra(CaptureService.EXTRA_NAME, name);
+                  ContextCompat.startForegroundService(this, i);
+                  setStatus("التسجيل بدأ — شغّل الأغنية من سونو دلوقتي", OK);
+                  toast("التسجيل بدأ. شغّل الصوت دلوقتي، ولما تخلص ارجع ووقّفه من الإشعار.");
+              }
+
+              // ---------- الحفظ والقائمة ----------
+
+              private File itemsFile() {
+                  return new File(getFilesDir(), "items.json");
+              }
+
+              private void addRecord(String title, String name, long size, Uri uri) {
+                  try {
+                      JSONArray arr = readItems();
+                      JSONObject o = new JSONObject();
+                      o.put("title", title);
+                      o.put("name", name);
+                      o.put("size", size);
+                      o.put("uri", uri == null ? "" : uri.toString());
+                      o.put("ts", System.currentTimeMillis());
+                      arr.put(o);
+                      writeItems(arr);
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              private JSONArray readItems() {
+                  try {
+                      File f = itemsFile();
+                      if (!f.exists()) return new JSONArray();
+                      byte[] b = new byte[(int) f.length()];
+                      FileInputStream in = new FileInputStream(f);
+                      in.read(b);
+                      in.close();
+                      return new JSONArray(new String(b, "UTF-8"));
+                  } catch (Throwable t) {
+                      return new JSONArray();
+                  }
+              }
+
+              private void writeItems(JSONArray arr) {
+                  try {
+                      FileOutputStream out = new FileOutputStream(itemsFile());
+                      out.write(arr.toString().getBytes("UTF-8"));
+                      out.close();
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              private void renderList() {
+                  if (list == null) return;
+                  list.removeAllViews();
+                  JSONArray arr = readItems();
+                  if (arr.length() == 0) {
+                      list.addView(label("لسه مفيش حاجة اتنزّلت", 13, MUTED, false));
+                      return;
+                  }
+                  for (int i = arr.length() - 1; i >= 0; i--) {
+                      JSONObject o = arr.optJSONObject(i);
+                      if (o == null) continue;
+                      final String name = o.optString("name");
+                      final String title = o.optString("title", name);
+                      final long size = o.optLong("size", 0);
+                      final Uri uri = o.optString("uri").isEmpty() ? null : Uri.parse(o.optString("uri"));
+
+                      LinearLayout row = new LinearLayout(this);
+                      row.setOrientation(LinearLayout.HORIZONTAL);
+                      row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                      row.setBackground(box(CARD, 12));
+                      row.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+                      TextView t = label(title + "\n" + human(size), 12, TEXT, false);
+                      LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1f);
+                      row.addView(t, tp);
+
+                      Button del = button("امسح", 0xFF7A2E2E);
+                      del.setTextSize(11);
+                      del.setOnClickListener(v -> deleteItem(name, uri));
+                      row.addView(del, new LinearLayout.LayoutParams(dp(76), dp(40)));
+
+                      LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+                      rp.setMargins(0, 0, 0, dp(8));
+                      list.addView(row, rp);
+                  }
+              }
+
+              private void deleteItem(String name, Uri uri) {
+                  boolean ok = false;
+                  try {
+                      if (uri != null) {
+                          int n = getContentResolver().delete(uri, null, null);
+                          ok = n > 0;
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  if (!ok) {
+                      try {
+                          File f = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name);
+                          ok = f.delete();
+                      } catch (Throwable ignored) {
+                      }
+                  }
+                  try {
+                      JSONArray arr = readItems();
+                      JSONArray out = new JSONArray();
+                      for (int i = 0; i < arr.length(); i++) {
+                          JSONObject o = arr.optJSONObject(i);
+                          if (o != null && name.equals(o.optString("name"))) continue;
+                          if (o != null) out.put(o);
+                      }
+                      writeItems(out);
+                  } catch (Throwable ignored) {
+                  }
+                  toast(ok ? "اتمسح" : "اتشال من القائمة، بس يمكن الملف مش موجود");
+                  renderList();
+              }
+
+              private String titleOf(String fileName) {
+                  String stem = fileName;
+                  int dot = stem.lastIndexOf('.');
+                  if (dot > 0) stem = stem.substring(0, dot);
+                  return stem.replaceAll("\\s*\\[[A-Za-z0-9_-]+\\]\\s*$", "").trim();
+              }
+
+              private void showResult(String text, int color) {
+                  tvResult.setVisibility(View.VISIBLE);
+                  tvResult.setTextColor(color);
+                  tvResult.setText(text);
               }
 
               private void copyError() {
@@ -674,6 +992,11 @@ jobs:
                   return b + " B";
               }
 
+              private void deleteChildren(File dir) {
+                  File[] fs = dir.listFiles();
+                  if (fs != null) for (File f : fs) f.delete();
+              }
+
               private File newestFile(File dir) {
                   File best = null;
                   File[] fs = dir.listFiles();
@@ -687,14 +1010,47 @@ jobs:
                   return best;
               }
 
-              private Uri publish(File src, String fmt) throws Exception {
+              private String tailOf(String s, int max) {
+                  if (s == null) return "";
+                  s = s.trim();
+                  if (s.isEmpty()) return "";
+                  return s.length() > max ? s.substring(s.length() - max) : s;
+              }
+
+              private String resolveFinal(String url) {
+                  HttpURLConnection c = null;
+                  try {
+                      c = (HttpURLConnection) new URL(url).openConnection();
+                      c.setInstanceFollowRedirects(true);
+                      c.setConnectTimeout(15000);
+                      c.setReadTimeout(15000);
+                      c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) Chrome/120 Mobile Safari/537.36");
+                      c.setRequestMethod("GET");
+                      c.connect();
+                      int code = c.getResponseCode();
+                      String finalUrl = c.getURL().toString();
+                      if (code >= 200 && finalUrl != null && finalUrl.startsWith("http")) return finalUrl;
+                      return url;
+                  } catch (Throwable t) {
+                      return url;
+                  } finally {
+                      if (c != null) {
+                          try {
+                              c.disconnect();
+                          } catch (Throwable ignored) {
+                          }
+                      }
+                  }
+              }
+
+              private Uri publish(File src, String fmt, String displayName) throws Exception {
                   String mime = "audio/mpeg";
                   if ("wav".equals(fmt)) mime = "audio/wav";
                   if ("mp4".equals(fmt)) mime = "video/mp4";
 
                   if (Build.VERSION.SDK_INT >= 29) {
                       ContentValues cv = new ContentValues();
-                      cv.put(MediaStore.Downloads.DISPLAY_NAME, src.getName());
+                      cv.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
                       cv.put(MediaStore.Downloads.MIME_TYPE, mime);
                       cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/نزل");
                       cv.put(MediaStore.Downloads.IS_PENDING, 1);
@@ -710,7 +1066,7 @@ jobs:
                   }
 
                   File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                  File dest = new File(downloads, src.getName());
+                  File dest = new File(downloads, displayName);
                   OutputStream os = new FileOutputStream(dest);
                   copy(src, os);
                   final Uri[] holder = new Uri[1];
@@ -738,9 +1094,9 @@ jobs:
               private void openLast() {
                   if (lastUri == null) return;
                   try {
-                      android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                      Intent i = new Intent(Intent.ACTION_VIEW);
                       i.setDataAndType(lastUri, getContentResolver().getType(lastUri));
-                      i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                       startActivity(i);
                   } catch (Throwable t) {
                       toast("مش لاقي تطبيق يفتح الملف ده");
@@ -811,6 +1167,454 @@ jobs:
               }
           }
           APPFILE8
+          mkdir -p $(dirname app/src/main/java/com/amin/nazzel/ServerBridge.java)
+          cat > app/src/main/java/com/amin/nazzel/ServerBridge.java <<'APPFILE9'
+          package com.amin.nazzel;
+
+          import java.io.BufferedReader;
+          import java.io.InputStream;
+          import java.io.InputStreamReader;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.net.URLEncoder;
+
+          /**
+           * كلّم الجسر (Apps Script) اللي بيشغّل الـworkflow على جيت هب.
+           * الجسر هو اللي شايل التوكن — التطبيق عمره ما يشوفه.
+           */
+          public final class ServerBridge {
+
+              /** بيتحط وقت البناء من إعداد المشروع. */
+              public static final String ENDPOINT = BuildConfig.BRIDGE_URL;
+
+              public interface Listener {
+                  void onLink(String title, String link, long size);
+
+                  void onProgress(String status);
+
+                  void onFailed(String reason);
+              }
+
+              private ServerBridge() {
+              }
+
+              public static boolean configured() {
+                  return ENDPOINT != null && ENDPOINT.startsWith("http");
+              }
+
+              public static String start(String url, String fmt) throws Exception {
+                  String q = ENDPOINT + (ENDPOINT.contains("?") ? "&" : "?")
+                          + "action=start&format=" + URLEncoder.encode(fmt, "UTF-8")
+                          + "&url=" + URLEncoder.encode(url, "UTF-8");
+                  return get(q);
+              }
+
+              public static String poll(String runId) throws Exception {
+                  String q = ENDPOINT + (ENDPOINT.contains("?") ? "&" : "?")
+                          + "action=poll&run_id=" + URLEncoder.encode(runId, "UTF-8");
+                  return get(q);
+              }
+
+              public static String cancel(String runId) throws Exception {
+                  String q = ENDPOINT + (ENDPOINT.contains("?") ? "&" : "?")
+                          + "action=cancel&run_id=" + URLEncoder.encode(runId, "UTF-8");
+                  return get(q);
+              }
+
+              private static String get(String u) throws Exception {
+                  HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+                  c.setConnectTimeout(20000);
+                  c.setReadTimeout(40000);
+                  c.setInstanceFollowRedirects(true);
+                  c.setRequestProperty("User-Agent", "nazzel-android");
+                  try {
+                      int code = c.getResponseCode();
+                      InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                      StringBuilder sb = new StringBuilder();
+                      if (is != null) {
+                          BufferedReader r = new BufferedReader(new InputStreamReader(is, "UTF-8"));
+                          String line;
+                          while ((line = r.readLine()) != null) sb.append(line);
+                          r.close();
+                      }
+                      if (code >= 400) throw new Exception("الجسر رجّع " + code + ": " + sb);
+                      return sb.toString();
+                  } finally {
+                      c.disconnect();
+                  }
+              }
+          }
+          APPFILE9
+          mkdir -p $(dirname app/src/main/java/com/amin/nazzel/CaptureService.java)
+          cat > app/src/main/java/com/amin/nazzel/CaptureService.java <<'APPFILE10'
+          package com.amin.nazzel;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.ContentValues;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.hardware.display.DisplayManager;
+          import android.hardware.display.VirtualDisplay;
+          import android.media.AudioAttributes;
+          import android.media.AudioFormat;
+          import android.media.AudioPlaybackCaptureConfiguration;
+          import android.media.AudioRecord;
+          import android.media.MediaCodec;
+          import android.media.MediaCodecInfo;
+          import android.media.MediaFormat;
+          import android.media.MediaMuxer;
+          import android.media.projection.MediaProjection;
+          import android.media.projection.MediaProjectionManager;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.os.Handler;
+          import android.os.IBinder;
+          import android.os.Looper;
+          import android.provider.MediaStore;
+
+          import androidx.annotation.Nullable;
+
+          import java.io.File;
+          import java.nio.ByteBuffer;
+
+          /**
+           * تسجيل صوت التشغيل الداخلي (AudioPlaybackCapture) — أندرويد ١٠+.
+           * ده تسجيل مش تنزيل: بيسجل اللي بيتشغّل على الجهاز وقت التسجيل بس.
+           */
+          public class CaptureService extends Service {
+
+              public static final String ACTION_START = "com.amin.nazzel.CAPTURE_START";
+              public static final String ACTION_STOP = "com.amin.nazzel.CAPTURE_STOP";
+              public static final String EXTRA_RESULT_CODE = "result_code";
+              public static final String EXTRA_RESULT_DATA = "result_data";
+              public static final String EXTRA_NAME = "name";
+
+              private static final String CHANNEL = "nazzel_capture";
+              private static final int NOTIF_ID = 77;
+
+              private MediaProjection projection;
+              private VirtualDisplay display;
+              private AudioRecord record;
+              private MediaCodec codec;
+              private MediaMuxer muxer;
+              private Thread worker;
+              private volatile boolean running = false;
+              private File outFile;
+
+              public static volatile boolean active = false;
+
+              @Nullable
+              @Override
+              public IBinder onBind(Intent intent) {
+                  return null;
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  if (intent == null) return START_NOT_STICKY;
+                  if (ACTION_STOP.equals(intent.getAction())) {
+                      stopCapture();
+                      return START_NOT_STICKY;
+                  }
+                  if (ACTION_START.equals(intent.getAction())) {
+                      int code = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
+                      Intent data = intent.getParcelableExtra(EXTRA_RESULT_DATA);
+                      String name = intent.getStringExtra(EXTRA_NAME);
+                      if (name == null || name.trim().isEmpty()) name = "تسجيل-صوت";
+                      startForeground(NOTIF_ID, notification("بيسجّل الصوت — ده تسجيل مش تنزيل", name));
+                      begin(code, data, name);
+                  }
+                  return START_NOT_STICKY;
+              }
+
+              private Notification notification(String title, String text) {
+                  NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                  if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
+                      NotificationChannel ch = new NotificationChannel(CHANNEL, "تسجيل الصوت", NotificationManager.IMPORTANCE_LOW);
+                      ch.setDescription("إشعار أثناء تسجيل صوت التشغيل");
+                      nm.createNotificationChannel(ch);
+                  }
+                  Intent open = new Intent(this, MainActivity.class);
+                  PendingIntent pi = PendingIntent.getActivity(this, 0, open,
+                          PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                  Intent stop = new Intent(this, CaptureService.class).setAction(ACTION_STOP);
+                  PendingIntent psi = PendingIntent.getService(this, 1, stop,
+                          PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                  Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                          ? new Notification.Builder(this, CHANNEL)
+                          : new Notification.Builder(this);
+                  return b.setContentTitle(title)
+                          .setContentText(text)
+                          .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                          .setOngoing(true)
+                          .setContentIntent(pi)
+                          .addAction(new Notification.Action.Builder(null, "وقّف التسجيل", psi).build())
+                          .build();
+              }
+
+              private void begin(int resultCode, Intent data, String name) {
+                  if (Build.VERSION.SDK_INT < 29 || data == null) {
+                      finish("التسجيل محتاج أندرويد ١٠ أو أحدث");
+                      return;
+                  }
+                  try {
+                      MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                      projection = mpm.getMediaProjection(resultCode, data);
+                      if (projection == null) {
+                          finish("مفيش تصريح تسجيل");
+                          return;
+                      }
+                      // display صغير لازم لتشغيل الـprojection
+                      display = projection.createVirtualDisplay("nazzel-capture", 16, 16, 160,
+                              DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, null, null, null);
+
+                      outFile = new File(getExternalFilesDir(null), "cap_" + System.currentTimeMillis() + ".m4a");
+                      running = true;
+                      active = true;
+
+                      worker = new Thread(() -> recordLoop(name));
+                      worker.start();
+                  } catch (Throwable t) {
+                      finish("التسجيل ماقدرش يبدأ: " + t);
+                  }
+              }
+
+              private void recordLoop(String name) {
+                  MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+                  try {
+                      int rate = 44100;
+                      int chMask = AudioFormat.CHANNEL_IN_STEREO;
+                      int chCount = 2;
+
+                      AudioPlaybackCaptureConfiguration cfg = new AudioPlaybackCaptureConfiguration.Builder(projection)
+                              .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                              .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                              .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                              .build();
+
+                      AudioFormat af = new AudioFormat.Builder()
+                              .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                              .setSampleRate(rate)
+                              .setChannelMask(chMask)
+                              .build();
+
+                      int minBuf = AudioRecord.getMinBufferSize(rate, chMask, AudioFormat.ENCODING_PCM_16BIT);
+                      int bufSize = Math.max(minBuf * 2, 16384);
+
+                      record = new AudioRecord.Builder()
+                              .setAudioFormat(af)
+                              .setBufferSizeInBytes(bufSize)
+                              .setAudioPlaybackCaptureConfig(cfg)
+                              .build();
+
+                      MediaFormat fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, chCount);
+                      fmt.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+                      fmt.setInteger(MediaFormat.KEY_BIT_RATE, 128000);
+                      fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
+
+                      codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+                      codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                      codec.start();
+
+                      muxer = new MediaMuxer(outFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+                      int track = -1;
+                      boolean muxStarted = false;
+                      long pts = 0;
+                      int bytesPerFrame = 2 * chCount;
+
+                      record.startRecording();
+                      byte[] buf = new byte[bufSize];
+
+                      while (running) {
+                          int n = record.read(buf, 0, buf.length);
+                          if (n <= 0) continue;
+                          pts += (n / bytesPerFrame) * 1000000L / rate;
+
+                          int inIdx = codec.dequeueInputBuffer(10000);
+                          if (inIdx >= 0) {
+                              ByteBuffer in = codec.getInputBuffer(inIdx);
+                              if (in != null) {
+                                  in.clear();
+                                  in.put(buf, 0, n);
+                                  codec.queueInputBuffer(inIdx, 0, n, pts, 0);
+                              }
+                          }
+
+                          int outIdx = codec.dequeueOutputBuffer(info, 0);
+                          while (outIdx >= 0) {
+                              ByteBuffer out = codec.getOutputBuffer(outIdx);
+                              if (out != null && info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                                  out.position(info.offset);
+                                  out.limit(info.offset + info.size);
+                                  if (!muxStarted) {
+                                      track = muxer.addTrack(codec.getOutputFormat());
+                                      muxer.start();
+                                      muxStarted = true;
+                                  }
+                                  muxer.writeSampleData(track, out, info);
+                              }
+                              codec.releaseOutputBuffer(outIdx, false);
+                              outIdx = codec.dequeueOutputBuffer(info, 0);
+                          }
+                      }
+
+                      if (muxStarted) muxer.stop();
+                      finishSaved(name);
+                  } catch (Throwable t) {
+                      finish("التسجيل وقف بخطأ: " + t);
+                  } finally {
+                      releaseAll();
+                  }
+              }
+
+              /** يحوّل m4a لـmp3 لو ffmpeg المدمج متاح؛ لو فشل بيسيب m4a. */
+              private File toMp3IfPossible(File m4a) {
+                  try {
+                      File ff = new File(getApplicationInfo().nativeLibraryDir, "libffmpeg.so");
+                      if (!ff.exists()) return m4a;
+                      File mp3 = new File(m4a.getParentFile(), m4a.getName().replaceAll("\\.m4a$", ".mp3"));
+                      Process p = new ProcessBuilder(ff.getAbsolutePath(), "-y", "-i", m4a.getAbsolutePath(),
+                              "-codec:a", "libmp3lame", "-q:a", "2", mp3.getAbsolutePath())
+                              .redirectErrorStream(true).start();
+                      p.waitFor();
+                      if (mp3.exists() && mp3.length() > 0) {
+                          m4a.delete();
+                          return mp3;
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  return m4a;
+              }
+
+              private void finishSaved(String name) {
+                  try {
+                      outFile = toMp3IfPossible(outFile);
+                      String fileName = name.replaceAll("[\\\\/:*?\"<>|]+", " ").trim();
+                      if (fileName.isEmpty()) fileName = "تسجيل-صوت";
+                      String ext = outFile.getName().toLowerCase().endsWith(".mp3") ? ".mp3" : ".m4a";
+                      if (!fileName.toLowerCase().endsWith(ext)) fileName = fileName + ext;
+
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          ContentValues cv = new ContentValues();
+                          cv.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                          cv.put(MediaStore.Downloads.MIME_TYPE, fileName.toLowerCase().endsWith(".mp3") ? "audio/mpeg" : "audio/mp4");
+                          cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/نزل");
+                          Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                          if (uri != null) {
+                              java.io.InputStream is = new java.io.FileInputStream(outFile);
+                              java.io.OutputStream os = getContentResolver().openOutputStream(uri);
+                              byte[] b = new byte[65536];
+                              int n;
+                              while ((n = is.read(b)) > 0) os.write(b, 0, n);
+                              is.close();
+                              os.close();
+                              notifyDone("التسجيل اتحفظ في Download/نزل", fileName);
+                              outFile.delete();
+                          }
+                      } else {
+                          File dest = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), fileName);
+                          java.io.InputStream is = new java.io.FileInputStream(outFile);
+                          java.io.OutputStream os = new java.io.FileOutputStream(dest);
+                          byte[] b = new byte[65536];
+                          int n;
+                          while ((n = is.read(b)) > 0) os.write(b, 0, n);
+                          is.close();
+                          os.close();
+                          outFile.delete();
+                          notifyDone("التسجيل اتحفظ", fileName);
+                      }
+                  } catch (Throwable t) {
+                      notifyDone("التسجيل خلص بس الحفظ فيه مشكلة", String.valueOf(t));
+                  }
+              }
+
+              private void notifyDone(String title, String text) {
+                  try {
+                      NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                      Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                              ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+                      nm.notify(NOTIF_ID + 1, b.setContentTitle(title).setContentText(text)
+                              .setSmallIcon(android.R.drawable.ic_btn_speak_now).setAutoCancel(true).build());
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              private void finish(String msg) {
+                  running = false;
+                  active = false;
+                  notifyDone("التسجيل", msg);
+                  stopForegroundCompat();
+                  stopSelf();
+              }
+
+              private void stopCapture() {
+                  running = false;
+              }
+
+              private void releaseAll() {
+                  active = false;
+                  try {
+                      if (record != null) {
+                          record.stop();
+                          record.release();
+                          record = null;
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  try {
+                      if (codec != null) {
+                          codec.stop();
+                          codec.release();
+                          codec = null;
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  try {
+                      if (muxer != null) {
+                          muxer.release();
+                          muxer = null;
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  try {
+                      if (display != null) {
+                          display.release();
+                          display = null;
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  try {
+                      if (projection != null) {
+                          projection.stop();
+                          projection = null;
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  stopForegroundCompat();
+                  stopSelf();
+              }
+
+              private void stopForegroundCompat() {
+                  try {
+                      if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
+                      else stopForeground(true);
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              @Override
+              public void onDestroy() {
+                  running = false;
+                  releaseAll();
+                  super.onDestroy();
+              }
+          }
+          APPFILE10
           ls -l settings.gradle app/build.gradle
 
       - name: حفظ ملفات المشروع
@@ -889,5 +1693,5 @@ jobs:
           set -e
           gh release delete app-v1 -y --cleanup-tag 2>/dev/null || true
           gh release create app-v1 dist/nazzel.apk \
-            --title "نزل أي فيديو أو صوت من هنا — 1.3" \
+            --title "نزل أي فيديو أو صوت من هنا — 1.4" \
             --notes "تطبيق أندرويد بينزّل من الرابط اللي بتلصقه على الموبايل نفسه. المحرك جواه: yt-dlp + ffmpeg. APK موقّع v1+v2+v3."
