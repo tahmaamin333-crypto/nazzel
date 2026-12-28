@@ -1,13 +1,12 @@
 === سطور الأخطاء ===
-35:/home/runner/work/nazzel/nazzel/app/src/main/java/com/amin/nazzel/MainActivity.java:220: error: non-static method versionName(Context) cannot be referenced from a static context
-38:/home/runner/work/nazzel/nazzel/app/src/main/java/com/amin/nazzel/MainActivity.java:240: error: cannot find symbol
-43:/home/runner/work/nazzel/nazzel/app/src/main/java/com/amin/nazzel/MainActivity.java:243: error: non-static method versionName(Context) cannot be referenced from a static context
-48:> Task :app:compileReleaseJavaWithJavac FAILED
-52:FAILURE: Build failed with an exception.
-54:* What went wrong:
-55:Execution failed for task ':app:compileReleaseJavaWithJavac'.
-63:org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':app:compileReleaseJavaWithJavac'.
-96:Caused by: org.gradle.api.internal.tasks.compile.CompilationFailedException: Compilation failed; see the compiler error output for details.
+45:/home/runner/work/nazzel/nazzel/app/src/main/java/com/amin/nazzel/MainActivity.java:463: error: local variables referenced from a lambda expression must be final or effectively final
+48:/home/runner/work/nazzel/nazzel/app/src/main/java/com/amin/nazzel/MainActivity.java:466: error: local variables referenced from a lambda expression must be final or effectively final
+55:> Task :app:compileReleaseJavaWithJavac FAILED
+59:FAILURE: Build failed with an exception.
+61:* What went wrong:
+62:Execution failed for task ':app:compileReleaseJavaWithJavac'.
+70:org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':app:compileReleaseJavaWithJavac'.
+103:Caused by: org.gradle.api.internal.tasks.compile.CompilationFailedException: Compilation failed; see the compiler error output for details.
 
 === السجل كامل ===
 To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.7/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
@@ -15,6 +14,7 @@ Daemon will be stopped at the end of the build
 Warning: SDK processing. This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
 > Task :app:preBuild UP-TO-DATE
 > Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:generateReleaseBuildConfig
 > Task :app:javaPreCompileRelease
 > Task :app:generateReleaseResValues
 > Task :app:checkReleaseAarMetadata
@@ -22,44 +22,50 @@ Warning: SDK processing. This version only understands SDK XML versions up to 3 
 > Task :app:generateReleaseResources
 > Task :app:createReleaseCompatibleScreenManifests
 > Task :app:extractDeepLinksRelease
-> Task :app:mergeReleaseResources
 
 > Task :app:processReleaseMainManifest
-/home/runner/work/nazzel/nazzel/app/src/main/AndroidManifest.xml:11:9-41 Warning:
+/home/runner/work/nazzel/nazzel/app/src/main/AndroidManifest.xml:14:9-41 Warning:
 	android:extractNativeLibs should not be specified in this source AndroidManifest.xml file. See https://d.android.com/guide/topics/manifest/application-element#extractNativeLibs for more information.
 The AGP Upgrade Assistant can remove the attribute from the AndroidManifest.xml file and update the build file accordingly. See https://d.android.com/studio/build/agp-upgrade-assistant for more information.
 
+> Task :app:mergeReleaseResources
 > Task :app:processReleaseManifest
 > Task :app:extractProguardFiles
 > Task :app:mergeReleaseJniLibFolders
 > Task :app:processReleaseManifestForPackage
-> Task :app:desugarReleaseFileDependencies
-> Task :app:mergeReleaseStartupProfile
 > Task :app:checkReleaseDuplicateClasses
 > Task :app:mergeReleaseNativeLibs
-> Task :app:mergeReleaseArtProfile
-> Task :app:processReleaseResources
+> Task :app:desugarReleaseFileDependencies
+> Task :app:mergeReleaseStartupProfile
 
 > Task :app:stripReleaseDebugSymbols
 Unable to strip the following libraries, packaging them as they are: libffmpeg.so, libffmpeg.zip.so, libffprobe.so, libpython.so, libpython.zip.so, libqjs.so.
 
+> Task :app:mergeReleaseArtProfile
+> Task :app:mergeReleaseShaders
+> Task :app:extractReleaseNativeSymbolTables
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets
+> Task :app:compressReleaseAssets
+> Task :app:processReleaseResources
+> Task :app:extractReleaseVersionControlInfo
+
 > Task :app:compileReleaseJavaWithJavac
-/home/runner/work/nazzel/nazzel/app/src/main/java/com/amin/nazzel/MainActivity.java:220: error: non-static method versionName(Context) cannot be referenced from a static context
-                    v = YoutubeDL.versionName(getApplicationContext());
-                                 ^
-/home/runner/work/nazzel/nazzel/app/src/main/java/com/amin/nazzel/MainActivity.java:240: error: cannot find symbol
-                YoutubeDL.getInstance().updateYoutubeDL(getApplicationContext(), YoutubeDL.UpdateChannel.STABLE);
-                                                                                                        ^
-  symbol:   variable STABLE
-  location: class UpdateChannel
-/home/runner/work/nazzel/nazzel/app/src/main/java/com/amin/nazzel/MainActivity.java:243: error: non-static method versionName(Context) cannot be referenced from a static context
-                    v = YoutubeDL.versionName(getApplicationContext());
-                                 ^
-3 errors
+/home/runner/work/nazzel/nazzel/app/src/main/java/com/amin/nazzel/MainActivity.java:463: error: local variables referenced from a lambda expression must be final or effectively final
+                showResult("فشل التنزيل المباشر: " + err + "\nوفشل السيرفر كمان: " + e2
+                                                     ^
+/home/runner/work/nazzel/nazzel/app/src/main/java/com/amin/nazzel/MainActivity.java:466: error: local variables referenced from a lambda expression must be final or effectively final
+                lastError = "مباشر: " + err + "\nسيرفر: " + e2;
+                                        ^
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+2 errors
 
 > Task :app:compileReleaseJavaWithJavac FAILED
 > Task :app:mergeExtDexRelease
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_3-1798467525700.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_3-1798483365441.json
 
 FAILURE: Build failed with an exception.
 
@@ -263,5 +269,5 @@ Caused by: org.gradle.api.internal.tasks.compile.CompilationFailedException: Com
 	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:47)
 
 
-BUILD FAILED in 32s
-22 actionable tasks: 22 executed
+BUILD FAILED in 16s
+28 actionable tasks: 28 executed
