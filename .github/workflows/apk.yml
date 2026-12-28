@@ -62,8 +62,8 @@ jobs:
                   applicationId 'com.amin.nazzel'
                   minSdk 24
                   targetSdk 34
-                  versionCode 13
-                  versionName '2.2'
+                  versionCode 14
+                  versionName '2.3'
                   buildConfigField "String", "BRIDGE_URL", '"https://script.google.com/macros/s/AKfycbxXU80lVXwTwo-H3DHtJT7N6oR9KR2FKYWMT8RmouMQl-Lh8ReHtnHlZ4nA08MsR1RV/exec"'
 
                   ndk {
@@ -214,6 +214,7 @@ jobs:
           import org.json.JSONArray;
           import org.json.JSONObject;
 
+          import java.io.ByteArrayOutputStream;
           import java.io.File;
           import java.io.FileInputStream;
           import java.io.FileOutputStream;
@@ -222,6 +223,8 @@ jobs:
           import java.net.HttpURLConnection;
           import java.net.URL;
           import java.util.List;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
 
           import kotlin.Unit;
           import kotlin.jvm.functions.Function3;
@@ -342,9 +345,6 @@ jobs:
                   root.addView(label("نزل أي فيديو أو صوت من هنا", 23, TEXT, true), lp(-1, -2, 0, 6));
                   root.addView(label("الصق الرابط أو نص المشاركة، اختار الصيغة، واضغط نزّل.", 14, MUTED, false), lp(-1, -2, 0, 8));
 
-                  tvEngine = label("المحرك: بيتجهّز...", 12, MUTED, false);
-                  root.addView(tvEngine, lp(-1, -2, 0, 14));
-
                   etUrl = new EditText(this);
                   etUrl.setHint("https://...");
                   etUrl.setHintTextColor(0xFF6B7C93);
@@ -385,7 +385,10 @@ jobs:
 
                   tvStatus = label("", 12, MUTED, false);
                   tvStatus.setTextIsSelectable(true);
-                  root.addView(tvStatus, lp(-1, -2, 0, 8));
+                  root.addView(tvStatus, lp(-1, -2, 0, 6));
+
+                  tvEngine = label("المحرك: بيتجهّز...", 12, MUTED, false);
+                  root.addView(tvEngine, lp(-1, -2, 0, 8));
 
                   tvResult = label("", 14, TEXT, false);
                   tvResult.setTextIsSelectable(true);
@@ -473,28 +476,114 @@ jobs:
                   else tvEngine.setText(v.toLowerCase().startsWith("yt-dlp") ? "المحرك: " + v : "المحرك: yt-dlp " + v);
               }
 
+              /** أحدث نسخة منشورة من yt-dlp على جيت هب، أو null لو مفيش نت. */
+              private String latestEngineTag() {
+                  HttpURLConnection c = null;
+                  try {
+                      c = (HttpURLConnection) new URL("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest").openConnection();
+                      c.setConnectTimeout(10000);
+                      c.setReadTimeout(10000);
+                      c.setRequestProperty("Accept", "application/vnd.github+json");
+                      c.setRequestProperty("User-Agent", "nazzel-android");
+                      if (c.getResponseCode() != 200) return null;
+                      InputStream is = c.getInputStream();
+                      ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                      byte[] b = new byte[4096];
+                      int n;
+                      while ((n = is.read(b)) > 0 && bos.size() < 131072) bos.write(b, 0, n);
+                      is.close();
+                      String s = bos.toString("UTF-8");
+                      Matcher m = Pattern.compile("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").matcher(s);
+                      if (m.find()) return m.group(1).trim();
+                      return null;
+                  } catch (Throwable t) {
+                      return null;
+                  } finally {
+                      try {
+                          if (c != null) c.disconnect();
+                      } catch (Throwable ignored) {
+                      }
+                  }
+              }
+
+              /** مقارنة نسخ زي 2026.12.12 (رقمية نقطة نقطة). */
+              private boolean isOlder(String have, String latest) {
+                  if (have == null || latest == null) return false;
+                  int[] a = verParts(have);
+                  int[] b = verParts(latest);
+                  if (a.length == 0 || b.length == 0) return false;
+                  int n = Math.max(a.length, b.length);
+                  for (int i = 0; i < n; i++) {
+                      int x = i < a.length ? a[i] : 0;
+                      int y = i < b.length ? b[i] : 0;
+                      if (x < y) return true;
+                      if (x > y) return false;
+                  }
+                  return false;
+              }
+
+              private int[] verParts(String v) {
+                  try {
+                      String t = v.toLowerCase().replace("yt-dlp", "").trim();
+                      String[] parts = t.split("[^0-9]+");
+                      List<Integer> out = new java.util.ArrayList<>();
+                      for (String p : parts) {
+                          if (!p.isEmpty()) out.add(Integer.parseInt(p));
+                      }
+                      int[] r = new int[out.size()];
+                      for (int i = 0; i < r.length; i++) r[i] = out.get(i);
+                      return r;
+                  } catch (Throwable t) {
+                      return new int[0];
+                  }
+              }
+
               private void initEngine() {
                   setStatus("بجهّز المحرك... أول مرة بتاخد شوية ثواني", MUTED);
                   engineReady = false;
                   new Thread(() -> {
                       try {
                           YoutubeDL.getInstance().init(getApplicationContext());
+                          final String bundled = version();
                           ui.post(() -> {
                               showEngine();
-                              setStatus("بحدّث المحرك لأحدث نسخة...", MUTED);
+                              setStatus("بتأكد من نسخة المحرك...", MUTED);
                           });
-                          String note = "المحرك محدّث";
+                          String latest = latestEngineTag();
+                          if (latest == null) {
+                              ui.post(() -> {
+                                  showEngine();
+                                  setStatus("مش قادر أتأكد من نسخة المحرك (نت) — هينزّل بالنسخة المدمجة " + bundled, MUTED);
+                              });
+                              engineReady = true;
+                              return;
+                          }
+                          if (!isOlder(bundled, latest)) {
+                              ui.post(() -> {
+                                  showEngine();
+                                  setStatus("المحرك محدّث (" + bundled + ")", OK);
+                              });
+                              engineReady = true;
+                              return;
+                          }
+                          ui.post(() -> setStatus("المحرك قديم (" + bundled + ") — بنزّل التحديث لحوالي ٦ ميجا…", MUTED));
                           try {
                               YoutubeDL.getInstance().updateYoutubeDL(getApplicationContext(), YoutubeDL.UpdateChannel._STABLE);
                           } catch (Throwable t) {
-                              note = "التحديث ماحصلش (" + describe(t) + ") — هينزّل بالمحرك الحالي";
+                              final String msg = describe(t);
+                              ui.post(() -> {
+                                  showEngine();
+                                  setStatus("تحديث المحرك فشل: " + msg + " — مش هينزّل لحد ما التحديث ينجح", ERR);
+                              });
+                              engineReady = false;
+                              return;
                           }
-                          final String n = note;
+                          final String after = version();
                           ui.post(() -> {
                               showEngine();
-                              setStatus(n, OK);
-                              engineReady = true;
+                              setStatus("المحرك اتحدّث (" + after + ")", OK);
                           });
+                          engineReady = true;
                       } catch (Throwable t) {
                           final String msg = describe(t);
                           ui.post(() -> {
@@ -616,14 +705,18 @@ jobs:
                           return;
                       }
                       if (t instanceof UserFacingException) {
-                          final String m = t.getMessage();
-                          ui.post(() -> {
-                              setWorking(false, "");
-                              showResult(m, ERR);
-                          });
-                          return;
+                          final String m = t.getMessage() == null ? "" : t.getMessage();
+                          if (!m.contains("بايظ")) {
+                              ui.post(() -> {
+                                  setWorking(false, "");
+                                  showResult(m, ERR);
+                              });
+                              return;
+                          }
+                          err = m;
+                      } else {
+                          err = describe(t);
                       }
-                      err = describe(t);
                   }
                   if (stopRequested) {
                       ui.post(() -> {
@@ -632,7 +725,8 @@ jobs:
                       });
                       return;
                   }
-                  if (ShareResolver.isYouTube(rawUrl)) {
+                  boolean badFile = err != null && err.contains("بايظ");
+                  if (ShareResolver.isYouTube(rawUrl) && !badFile) {
                       final String e = err == null ? "" : err;
                       ui.post(() -> {
                           setWorking(false, "");
@@ -700,6 +794,14 @@ jobs:
                   if (out == null) throw new Exception("التنزيل خلص من غير ملف");
 
                   String ext = extensionOf(out.getName());
+                  MediaCheck.Result chk = MediaCheck.check(this, out, ext);
+                  if (!chk.ok) {
+                      long bad = out.length();
+                      out.delete();
+                      deleteChildren(dir);
+                      throw new UserFacingException("الملف اللي نزل بايظ (مش صوت) — جرّب تاني.\n"
+                              + "الحجم اللي نزل: " + bad + " بايت، والسبب: " + chk.reason);
+                  }
                   String title = titleOf(out.getName());
                   Uri uri = publish(out, ext, out.getName());
                   addRecord(title, out.getName(), out.length(), uri);
@@ -829,6 +931,11 @@ jobs:
                       c.disconnect();
                   }
 
+                  MediaCheck.Result chk = MediaCheck.check(this, out, ext);
+                  if (!chk.ok) {
+                      out.delete();
+                      throw new UserFacingException("الملف اللي نزل من السيرفر بايظ (مش صوت) — جرّب تاني.\nالسبب: " + chk.reason);
+                  }
                   Uri uri = publish(out, ext, safe + "." + ext);
                   addRecord(title, safe + "." + ext, out.length(), uri);
                   final long size = out.length();
@@ -2166,6 +2273,107 @@ jobs:
               }
           }
           APPFILE12
+          mkdir -p $(dirname app/src/main/java/com/amin/nazzel/MediaCheck.java)
+          cat > app/src/main/java/com/amin/nazzel/MediaCheck.java <<'APPFILE13'
+          package com.amin.nazzel;
+
+          import android.content.Context;
+          import android.media.MediaExtractor;
+          import android.media.MediaFormat;
+
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.InputStream;
+
+          /**
+           * بيتأكد إن الملف اللي اتنزّل فعلاً ملف صوت/فيديو سليم قبل ما نقوله «اتنزّل».
+           * لو الملف بلوب مشفّر (زي اللي يوتيوب بيرجّعه للمحرك القديم) الفحص ده بيمسكه.
+           */
+          public final class MediaCheck {
+
+              public static final class Result {
+                  public final boolean ok;
+                  public final String reason;
+
+                  Result(boolean ok, String reason) {
+                      this.ok = ok;
+                      this.reason = reason;
+                  }
+              }
+
+              private MediaCheck() {
+              }
+
+              public static Result check(Context ctx, File f, String ext) {
+                  if (f == null || !f.isFile()) return new Result(false, "الملف مش موجود");
+                  long len = f.length();
+                  if (len < 1024) return new Result(false, "حجم الملف صغير جداً (" + len + " بايت)");
+
+                  byte[] head = new byte[64];
+                  int read = 0;
+                  try (InputStream is = new FileInputStream(f)) {
+                      int n;
+                      while (read < head.length) {
+                          n = is.read(head, read, head.length - read);
+                          if (n <= 0) break;
+                          read += n;
+                      }
+                  } catch (Throwable t) {
+                      return new Result(false, "مش قادر أقرا الملف");
+                  }
+                  if (read < 12) return new Result(false, "الملف قصير جداً");
+
+                  String e = ext == null ? "" : ext.toLowerCase();
+                  boolean headerOk;
+                  if (e.equals("mp4") || e.equals("m4a") || e.equals("m4v") || e.equals("mov")) {
+                      headerOk = ascii(head, 4, 4).equals("ftyp");
+                  } else if (e.equals("webm") || e.equals("mkv")) {
+                      headerOk = (head[0] & 0xFF) == 0x1A && (head[1] & 0xFF) == 0x45
+                              && (head[2] & 0xFF) == 0xDF && (head[3] & 0xFF) == 0xA3;
+                  } else if (e.equals("ogg") || e.equals("opus") || e.equals("oga")) {
+                      headerOk = ascii(head, 0, 4).equals("OggS");
+                  } else if (e.equals("mp3")) {
+                      headerOk = ascii(head, 0, 3).equals("ID3")
+                              || ((head[0] & 0xFF) == 0xFF && (head[1] & 0xE0) == 0xE0);
+                  } else {
+                      headerOk = true;
+                  }
+                  if (!headerOk) {
+                      return new Result(false, "الملف مش بصيغة صوت معروفة (مفيش هيدر " + e + ")");
+                  }
+
+                  // فحص حقيقي: نفتحه بمحلل النظام
+                  MediaExtractor ex = null;
+                  try {
+                      ex = new MediaExtractor();
+                      ex.setDataSource(f.getAbsolutePath());
+                      int tracks = ex.getTrackCount();
+                      if (tracks <= 0) return new Result(false, "الملف مفتوح لكن مفيهوش أي مسار صوت/فيديو");
+                      for (int i = 0; i < tracks; i++) {
+                          MediaFormat mf = ex.getTrackFormat(i);
+                          String mime = mf.containsKey(MediaFormat.KEY_MIME) ? mf.getString(MediaFormat.KEY_MIME) : null;
+                          if (mime != null && (mime.startsWith("audio/") || mime.startsWith("video/"))) {
+                              return new Result(true, "");
+                          }
+                      }
+                      return new Result(false, "الملف مفتوح لكن مفيهوش صوت");
+                  } catch (Throwable t) {
+                      return new Result(false, "النظام مش قادر يفتح الملف (" + t.getClass().getSimpleName() + ")");
+                  } finally {
+                      try {
+                          if (ex != null) ex.release();
+                      } catch (Throwable ignored) {
+                      }
+                  }
+              }
+
+              private static String ascii(byte[] b, int off, int len) {
+                  StringBuilder sb = new StringBuilder();
+                  for (int i = off; i < off + len && i < b.length; i++) sb.append((char) (b[i] & 0xFF));
+                  return sb.toString();
+              }
+          }
+          APPFILE13
           ls -l settings.gradle app/build.gradle
 
       - name: حفظ ملفات المشروع
