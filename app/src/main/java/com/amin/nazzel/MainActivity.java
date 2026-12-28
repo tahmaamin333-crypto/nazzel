@@ -217,7 +217,7 @@ public class MainActivity extends AppCompatActivity {
                 YoutubeDL.getInstance().init(getApplicationContext());
                 String v = "";
                 try {
-                    v = YoutubeDL.versionName(getApplicationContext());
+                    v = YoutubeDL.getInstance().versionName(getApplicationContext());
                 } catch (Throwable ignored) {
                 }
                 final String ver = v == null ? "" : v;
@@ -237,10 +237,10 @@ public class MainActivity extends AppCompatActivity {
         if (manual) ui.post(() -> setStatus("بحدّث المحرك...", MUTED));
         new Thread(() -> {
             try {
-                YoutubeDL.getInstance().updateYoutubeDL(getApplicationContext(), YoutubeDL.UpdateChannel.STABLE);
+                YoutubeDL.getInstance().updateYoutubeDL(getApplicationContext(), YoutubeDL.UpdateChannel._STABLE);
                 String v = "";
                 try {
-                    v = YoutubeDL.versionName(getApplicationContext());
+                    v = YoutubeDL.getInstance().versionName(getApplicationContext());
                 } catch (Throwable ignored) {
                 }
                 final String ver = v == null ? "" : v;
