@@ -1,10 +1,15 @@
-run: 52312323726
+run: 52312449498
 format: mp3
-host: vimeo.com
-time: 2026-12-28T14:12:05Z
+host: download.samplelib.com
+time: 2026-12-28T14:12:39Z
 ---
-[vimeo] Extracting URL: (الرابط)
-[vimeo] 76979871: Downloading webpage
-WARNING: [vimeo] The extractor is attempting impersonation, but no impersonate target is available. If you encounter errors, then see  https://github.com/yt-dlp/yt-dlp#impersonation  for information on installing the required dependencies
-ERROR: [vimeo] 76979871: The web client only works when logged-in. Use --cookies, --cookies-from-browser, --username and --password, --netrc-cmd, or --netrc (vimeo) to provide account credentials. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies
+[generic] Extracting URL: (الرابط)
+[generic] sample-5s: Downloading webpage
+[redirect] Following redirect to https://samplelib.com/mp4/sample-5s.mp4
+[generic] Extracting URL: https://samplelib.com/mp4/sample-5s.mp4
+[generic] sample-5s: Downloading webpage
+[info] sample-5s: Downloading 1 format(s): mp4
+[download] Destination: out/sample-5s [sample-5s].mp4
+[download] Download completed
+ERROR: Postprocessing: ffmpeg not found. Please install or provide the path using --ffmpeg-location
 
