@@ -62,8 +62,8 @@ jobs:
                   applicationId 'com.amin.nazzel'
                   minSdk 24
                   targetSdk 34
-                  versionCode 2
-                  versionName '1.1'
+                  versionCode 3
+                  versionName '1.2'
                   ndk {
                       abiFilters 'arm64-v8a', 'armeabi-v7a'
                   }
@@ -228,6 +228,7 @@ jobs:
 
               private final Handler ui = new Handler(Looper.getMainLooper());
               private volatile boolean busy = false;
+              private volatile boolean engineReady = false;
               private volatile String lastLine = "";
               private String lastError = "";
               private Uri lastUri = null;
@@ -397,7 +398,8 @@ jobs:
 
               private void initEngine() {
                   setStatus("بجهّز المحرك... أول مرة بتاخد شوية ثواني", MUTED);
-                  btnGo.setEnabled(false);
+                  btnGo.setEnabled(true);
+                  engineReady = false;
                   new Thread(() -> {
                       try {
                           YoutubeDL.getInstance().init(getApplicationContext());
@@ -415,6 +417,7 @@ jobs:
                           ui.post(() -> {
                               showEngine();
                               setStatus(note, OK);
+                              engineReady = true;
                               btnGo.setEnabled(true);
                           });
                       } catch (Throwable t) {
@@ -422,6 +425,7 @@ jobs:
                           ui.post(() -> {
                               tvEngine.setText("المحرك: فشل التجهيز");
                               setStatus("المحرك مشتغلش: " + msg, ERR);
+                              engineReady = false;
                               btnGo.setEnabled(true);
                           });
                       }
@@ -433,7 +437,6 @@ jobs:
                       toast("فيه تنزيل شغال دلوقتي");
                       return;
                   }
-                  btnGo.setEnabled(false);
                   if (manual) setStatus("بحدّث المحرك...", MUTED);
                   new Thread(() -> {
                       try {
@@ -500,6 +503,11 @@ jobs:
               private void startDownload() {
                   if (busy) {
                       toast("فيه تنزيل شغال دلوقتي");
+                      return;
+                  }
+                  if (!engineReady) {
+                      toast("المحرك لسه بيجهّز، استنى ثانية وجرب تاني");
+                      setStatus("المحرك لسه بيجهّز...", MUTED);
                       return;
                   }
                   final String rawUrl = etUrl.getText().toString().trim();
@@ -797,5 +805,5 @@ jobs:
           set -e
           gh release delete app-v1 -y --cleanup-tag 2>/dev/null || true
           gh release create app-v1 dist/nazzel.apk \
-            --title "نزل أي فيديو أو صوت من هنا — 1.1" \
+            --title "نزل أي فيديو أو صوت من هنا — 1.2" \
             --notes "تطبيق أندرويد بينزّل من الرابط اللي بتلصقه على الموبايل نفسه. المحرك جواه: yt-dlp + ffmpeg. APK موقّع v1+v2+v3."
