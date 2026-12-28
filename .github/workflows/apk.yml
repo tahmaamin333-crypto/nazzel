@@ -62,12 +62,12 @@ jobs:
                   applicationId 'com.amin.nazzel'
                   minSdk 24
                   targetSdk 34
-                  versionCode 11
-                  versionName '2.0'
+                  versionCode 12
+                  versionName '2.1'
                   buildConfigField "String", "BRIDGE_URL", '"https://script.google.com/macros/s/AKfycbxXU80lVXwTwo-H3DHtJT7N6oR9KR2FKYWMT8RmouMQl-Lh8ReHtnHlZ4nA08MsR1RV/exec"'
 
                   ndk {
-                      abiFilters 'arm64-v8a', 'armeabi-v7a'
+                      abiFilters 'arm64-v8a'
                   }
               }
 
@@ -95,7 +95,6 @@ jobs:
 
           dependencies {
               implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
-              implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
               implementation 'androidx.appcompat:appcompat:1.6.1'
           }
           APPFILE3
@@ -249,6 +248,8 @@ jobs:
               private Button btnCopy;
               private Button btnRecord;
               private Button btnPick;
+              private TextView tvPick;
+              private final java.util.ArrayDeque<String> pickLog = new java.util.ArrayDeque<>();
               private ProgressBar pb;
               private TextView tvStatus;
               private TextView tvResult;
@@ -361,7 +362,7 @@ jobs:
 
                   spFormat = new Spinner(this);
                   spFormat.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                          new String[]{"MP3 — صوت", "WAV — صوت بجودة عالية", "MP4 — فيديو"}));
+                          new String[]{"صوت (m4a)", "فيديو (mp4)"}));
                   spFormat.setBackground(box(CARD, 14));
                   spFormat.setPadding(dp(10), dp(6), dp(10), dp(6));
                   root.addView(spFormat, lp(-1, dp(56), 0, 14));
@@ -413,7 +414,11 @@ jobs:
                   btnPick.setOnClickListener(v -> pickFile());
                   root.addView(btnPick, lp(-1, dp(50), 0, 6));
                   root.addView(label("اختار فيديو أو صوت من التليفون، والتطبيق يستخرج الصوت ويحفظه في Download/نزل.",
-                          11, MUTED, false), lp(-1, -2, 0, 14));
+                          11, MUTED, false), lp(-1, -2, 0, 4));
+                  tvPick = label("", 11, MUTED, false);
+                  tvPick.setTextIsSelectable(true);
+                  tvPick.setVisibility(View.GONE);
+                  root.addView(tvPick, lp(-1, -2, 0, 14));
 
                   root.addView(label("اللي اتنزّل", 16, TEXT, true), lp(-1, -2, 0, 8));
                   list = new LinearLayout(this);
@@ -474,10 +479,6 @@ jobs:
                   new Thread(() -> {
                       try {
                           YoutubeDL.getInstance().init(getApplicationContext());
-                          try {
-                              com.yausername.ffmpeg.FFmpeg.getInstance().init(getApplicationContext());
-                          } catch (Throwable ignored) {
-                          }
                           ui.post(() -> {
                               showEngine();
                               setStatus("بحدّث المحرك لأحدث نسخة...", MUTED);
@@ -579,9 +580,8 @@ jobs:
 
                   final String fmt;
                   int pos = spFormat.getSelectedItemPosition();
-                  if (pos == 2) fmt = "mp4";
-                  else if (pos == 1) fmt = "wav";
-                  else fmt = "mp3";
+                  if (pos == 1) fmt = "mp4";
+                  else fmt = "m4a";
 
                   if (Build.VERSION.SDK_INT < 29
                           && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -699,42 +699,16 @@ jobs:
                   File out = newestFile(dir);
                   if (out == null) throw new Exception("التنزيل خلص من غير ملف");
 
-                  // التحويل بيحصل هنا بـffmpeg بتاعنا، مش بطلب من المحرك
-                  String downloadedExt = extensionOf(out.getName());
-                  boolean isVideoFile = isVideoExt(downloadedExt);
-                  String want = "wav".equals(fmt) ? "wav" : ("mp4".equals(fmt) ? null : "mp3");
-                  if (want == null && isVideoFile) want = "m4a";
-                  boolean converted = false;
-                  if (want != null && AudioExtractor.available(this)) {
-                      ui.post(() -> setStatus("بحوّل الصوت...", MUTED));
-                      File audio = AudioExtractor.extractTo(this, out, dir, null, want);
-                      if (audio != null && audio.isFile() && audio.length() > 1024) {
-                          out = audio;
-                          converted = true;
-                      }
-                  }
-
                   String ext = extensionOf(out.getName());
                   String title = titleOf(out.getName());
                   Uri uri = publish(out, ext, out.getName());
                   addRecord(title, out.getName(), out.length(), uri);
                   final long size = out.length();
-                  final boolean didConvert = converted;
-                  final boolean wasVideoFile = isVideoFile;
                   final String extFinal = ext;
-                  final String wantFinal = want == null ? "" : want;
                   ui.post(() -> {
                       setWorking(false, "");
                       lastUri = uri;
-                      if (didConvert && wasVideoFile && !"mp4".equals(wantFinal)) {
-                          showResult("نزّل الفيديو وحوّله صوت: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
-                      } else if (didConvert) {
-                          showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
-                      } else if (!wantFinal.isEmpty()) {
-                          showResult("نزّل الصوت بصيغة " + extFinal + " (" + human(size) + ") — التحويل لـ" + wantFinal + " مش متاح على الجهاز ده.\nاتحفظ في مجلد Download/نزل", OK);
-                      } else {
-                          showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
-                      }
+                      showResult("خلص: " + title + "\n" + human(size) + " (" + extFinal + ") — اتحفظ في Download/نزل", OK);
                       if (uri != null) btnOpen.setVisibility(View.VISIBLE);
                       setStatus("تم", OK);
                       renderList();
@@ -752,8 +726,6 @@ jobs:
                   req.addOption("--socket-timeout", "30");
                   req.addOption("--retries", "5");
                   req.addOption("-o", dir.getAbsolutePath() + "/%(title)s [%(id)s].%(ext)s");
-                  String ff = ffmpegPath();
-                  if (ff != null) req.addOption("--ffmpeg-location", ff);
                   if ("mp4".equals(fmt)) {
                       req.addOption("-f", "b[ext=mp4]/b");
                   } else {
@@ -763,11 +735,6 @@ jobs:
               }
 
               /** مسار ffmpeg لو اتنزّل جوّه التطبيق، وإلا null. */
-              private String ffmpegPath() {
-                  File f = AudioExtractor.ffmpegBinary(this);
-                  return f == null ? null : f.getAbsolutePath();
-              }
-
               private String extensionOf(String name) {
                   if (name == null) return "m4a";
                   int i = name.lastIndexOf('.');
@@ -940,6 +907,7 @@ jobs:
               // ---------- اختيار ملف من الموبايل ----------
 
               private void pickFile() {
+                  pickStep("فتحت الملفات…");
                   try {
                       Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                       i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -947,53 +915,129 @@ jobs:
                       i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "audio/*"});
                       startActivityForResult(i, REQ_PICK);
                   } catch (Throwable t) {
-                      toast("مش قادر أفتح ملفات التليفون: " + describe(t));
+                      pickStep("OPEN_DOCUMENT مش متاح (" + describe(t) + ") — بجرّب منتقي تاني…");
+                      try {
+                          Intent i2 = new Intent(Intent.ACTION_GET_CONTENT);
+                          i2.addCategory(Intent.CATEGORY_OPENABLE);
+                          i2.setType("*/*");
+                          i2.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "audio/*"});
+                          startActivityForResult(Intent.createChooser(i2, "اختار ملف"), REQ_PICK);
+                      } catch (Throwable t2) {
+                          pickStep("فشل فتح ملفات التليفون: " + describe(t2));
+                          showResult("مش قادر أفتح ملفات التليفون على الجهاز ده.\n" + describe(t2), ERR);
+                      }
                   }
               }
 
+              /** سطر الحالة تحت الزرار الأخضر: آخر خطوات وصلها التطبيق. */
+              private void pickStep(String step) {
+                  ui.post(() -> {
+                      if (tvPick == null) return;
+                      pickLog.addLast(step);
+                      while (pickLog.size() > 4) pickLog.removeFirst();
+                      StringBuilder sb = new StringBuilder();
+                      for (String x : pickLog) {
+                          if (sb.length() > 0) sb.append("\n");
+                          sb.append("• ").append(x);
+                      }
+                      tvPick.setText(sb.toString());
+                      tvPick.setVisibility(View.VISIBLE);
+                  });
+              }
+
               private void handlePickedFile(int resultCode, Intent data) {
-                  if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return;
-                  final Uri uri = data.getData();
+                  pickStep("رجعت من الملفات (نتيجة " + resultCode + ")");
+
+                  Uri uri = null;
+                  try {
+                      if (data != null && data.getData() != null) {
+                          uri = data.getData();
+                      } else if (data != null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                          uri = data.getClipData().getItemAt(0).getUri();
+                          pickStep("الملف جه من ClipData");
+                      }
+                  } catch (Throwable t) {
+                      pickStep("قراءة الـURI فشلت: " + describe(t));
+                  }
+
+                  if (resultCode != Activity.RESULT_OK) {
+                      pickStep(resultCode == Activity.RESULT_CANCELED ? "اتلغى من المنتقي" : "المنتقي رجّع نتيجة " + resultCode);
+                      return;
+                  }
+                  if (uri == null) {
+                      pickStep("المنتقي رجّع من غير ملف");
+                      showResult("منتقي الملفات رجّع من غير ملف (نتيجة " + resultCode + ").\nجرّب تاني واختار الفيديو من «التنزيلات» أو «الفيديوهات».", ERR);
+                      return;
+                  }
+
+                  try {
+                      getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  } catch (Throwable ignored) {
+                  }
+
+                  final Uri furi = uri;
                   final String shown = displayNameOf(uri);
+                  long size = 0;
+                  try {
+                      size = sizeOf(uri);
+                  } catch (Throwable ignored) {
+                  }
+                  pickStep("الملف: " + shown + (size > 0 ? " (" + human(size) + ")" : ""));
+
                   setWorking(true, "pick");
                   setStatus("بستخرج الصوت من الملف...", MUTED);
+
                   new Thread(() -> {
-                      File in = null;
                       try {
-                          in = copyToCache(uri);
                           File dir = new File(getExternalFilesDir(null), "dl");
                           if (!dir.exists()) dir.mkdirs();
-                          String base = shown;
-                          int dot = base.lastIndexOf('.');
-                          if (dot > 0) base = base.substring(0, dot);
-                          File out = AudioExtractor.extract(this, in, dir, base);
-                          if (out == null) {
-                              throw new UserFacingException("مقدرتش أستخرج الصوت من الملف ده.\nجرّب فيديو تاني، وتأكد إن الملف سليم ومش محمي.");
+                          pickStep("بدأت الاستخراج…");
+                          AudioExtractor.Result r = AudioExtractor.extract(this, furi, shown, dir);
+                          if (r.file == null) {
+                              final String e = r.error == null ? "مقدرتش أستخرج الصوت." : r.error;
+                              ui.post(() -> {
+                                  setWorking(false, "");
+                                  pickStep("فشل: " + e);
+                                  showResult("مقدرتش أستخرج الصوت من الملف ده.\n" + e, ERR);
+                                  setStatus("فشل", ERR);
+                              });
+                              return;
                           }
-                          String name = out.getName();
-                          Uri saved = publish(out, extensionOf(name), name);
-                          addRecord(titleOf(name), name, out.length(), saved);
-                          final long size = out.length();
+                          String name = r.file.getName();
+                          Uri saved = publish(r.file, extensionOf(name), name);
+                          addRecord(titleOf(name), name, r.file.length(), saved);
+                          final long sz = r.file.length();
                           final String title = titleOf(name);
                           ui.post(() -> {
                               setWorking(false, "");
                               lastUri = saved;
-                              showResult("استخرجت الصوت: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
+                              pickStep("خلص: " + name);
+                              showResult("استخرجت الصوت: " + title + "\n" + human(sz) + " — اتحفظ في Download/نزل", OK);
                               if (saved != null) btnOpen.setVisibility(View.VISIBLE);
                               setStatus("تم", OK);
                               renderList();
                           });
                       } catch (Throwable t) {
-                          final String msg = t instanceof UserFacingException ? t.getMessage() : describe(t);
+                          final String msg = describe(t);
                           ui.post(() -> {
                               setWorking(false, "");
-                              showResult(msg, ERR);
+                              pickStep("فشل: " + msg);
+                              showResult("حصل خطأ وأنا بستخرج الصوت:\n" + msg, ERR);
                               setStatus("فشل", ERR);
                           });
-                      } finally {
-                          if (in != null) in.delete();
                       }
                   }).start();
+              }
+
+              private long sizeOf(Uri uri) {
+                  try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+                      if (c != null && c.moveToFirst()) {
+                          int idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                          if (idx >= 0 && !c.isNull(idx)) return c.getLong(idx);
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  return 0;
               }
 
               private File copyToCache(Uri uri) throws Exception {
@@ -1981,173 +2025,144 @@ jobs:
           package com.amin.nazzel;
 
           import android.content.Context;
+          import android.media.MediaExtractor;
+          import android.media.MediaFormat;
+          import android.media.MediaMuxer;
+          import android.net.Uri;
 
           import java.io.File;
-          import java.util.ArrayList;
-          import java.util.List;
-          import java.util.Map;
+          import java.nio.ByteBuffer;
 
           /**
-           * يستخرج/يحوّل الصوت باستخدام ffmpeg المدمج في التطبيق نفسه (مش ffmpeg بتاع yt-dlp).
-           * بيدّي المسار للمكتبة اللي جوه الـAPK (libffmpeg.so) وبيظبط LD_LIBRARY_PATH
-           * على مكتبات ffmpeg اللي بتتفك في مجلد التطبيق.
+           * يسحب تراك الصوت من أي فيديو (أو ملف صوت) ويحفظه m4a **من غير إعادة ترميز**،
+           * باستخدام MediaExtractor + MediaMuxer اللي جوه أندرويد نفسه (من غير ffmpeg).
            */
           public final class AudioExtractor {
 
-              private static volatile Process current;
+              public static final class Result {
+                  public final File file;
+                  public final String error;
+
+                  Result(File file, String error) {
+                      this.file = file;
+                      this.error = error;
+                  }
+              }
 
               private AudioExtractor() {
               }
 
-              /** يوقف التحويل الجاري (زرار «إيقاف»). */
+              /** مفيش عملية تحويل جارية بنوقفها هنا، بس بنسيب النداء شغال. */
               public static void cancel() {
+              }
+
+              public static Result extract(Context ctx, Uri uri, String displayName, File outDir) {
+                  MediaExtractor ex = null;
                   try {
-                      Process p = current;
-                      if (p != null) p.destroy();
-                  } catch (Throwable ignored) {
-                  }
-              }
-
-              /** المسار التنفيذي لـffmpeg، أو null لو مش موجود. */
-              public static File ffmpegBinary(Context ctx) {
-                  try {
-                      File f = new File(ctx.getApplicationInfo().nativeLibraryDir, "libffmpeg.so");
-                      if (f.isFile()) return f;
-                  } catch (Throwable ignored) {
-                  }
-                  try {
-                      File dir = ffmpegDir(ctx);
-                      if (dir != null) {
-                          File direct = new File(dir, "ffmpeg");
-                          if (direct.isFile()) return direct;
-                          File[] list = dir.listFiles();
-                          if (list != null) {
-                              for (File x : list) {
-                                  if (x.isFile() && x.getName().toLowerCase().contains("ffmpeg")) return x;
-                              }
-                          }
-                      }
-                  } catch (Throwable ignored) {
-                  }
-                  return null;
-              }
-
-              /** مجلد ffmpeg اللي المكتبة بتفك فيه الملفات (usr/lib). */
-              private static File ffmpegDir(Context ctx) {
-                  try {
-                      File base = new File(ctx.getNoBackupFilesDir(), "youtubedl-android");
-                      File packages = new File(base, "packages");
-                      File ff = new File(packages, "ffmpeg");
-                      if (ff.isDirectory()) return ff;
-                      if (packages.isDirectory()) {
-                          File[] list = packages.listFiles();
-                          if (list != null) {
-                              for (File x : list) {
-                                  if (x.isDirectory() && x.getName().toLowerCase().contains("ffmpeg")) return x;
-                              }
-                          }
-                      }
-                  } catch (Throwable ignored) {
-                  }
-                  return null;
-              }
-
-              /** مجلد مكتبات ffmpeg المشتركة (LD_LIBRARY_PATH). */
-              private static String libPath(Context ctx) {
-                  File dir = ffmpegDir(ctx);
-                  if (dir != null) {
-                      File lib = new File(dir, "usr/lib");
-                      if (lib.isDirectory()) return lib.getAbsolutePath();
-                      File lib2 = new File(dir, "lib");
-                      if (lib2.isDirectory()) return lib2.getAbsolutePath();
-                  }
-                  return null;
-              }
-
-              public static boolean available(Context ctx) {
-                  return ffmpegBinary(ctx) != null;
-              }
-
-              /** بيحوّل لأي صيغة (mp3 / m4a / wav). لو targetExt فاضي: mp3 الأول وبعدها m4a. */
-              public static File extractTo(Context ctx, File in, File outDir, String nameBase, String targetExt) {
-                  if (targetExt != null && !targetExt.isEmpty()) {
-                      return convert(ctx, in, outDir, nameBase, targetExt);
-                  }
-                  File mp3 = convert(ctx, in, outDir, nameBase, "mp3");
-                  if (mp3 != null) return mp3;
-                  return convert(ctx, in, outDir, nameBase, "m4a");
-              }
-
-              /** توافق مع النداء القديم. */
-              public static File extract(Context ctx, File in, File outDir) {
-                  return extractTo(ctx, in, outDir, null, null);
-              }
-
-              public static File extract(Context ctx, File in, File outDir, String nameBase) {
-                  return extractTo(ctx, in, outDir, nameBase, null);
-              }
-
-              private static File convert(Context ctx, File in, File outDir, String nameBase, String ext) {
-                  File ff = ffmpegBinary(ctx);
-                  if (ff == null || in == null || !in.isFile() || outDir == null) return null;
-                  if (!outDir.exists()) outDir.mkdirs();
-
-                  String base = nameBase;
-                  if (base == null || base.trim().isEmpty()) {
-                      base = in.getName();
-                      int dot = base.lastIndexOf('.');
-                      if (dot > 0) base = base.substring(0, dot);
-                  }
-                  base = base.replaceAll("[\\\\/:*?\"<>|]+", " ").trim();
-                  if (base.isEmpty()) base = "صوت";
-                  if (base.length() > 80) base = base.substring(0, 80).trim();
-
-                  File out = new File(outDir, base + "." + ext);
-                  try {
-                      if (out.exists()) out.delete();
-                      List<String> cmd = new ArrayList<>();
-                      cmd.add(ff.getAbsolutePath());
-                      cmd.add("-y");
-                      cmd.add("-i");
-                      cmd.add(in.getAbsolutePath());
-                      cmd.add("-vn");
-                      if ("mp3".equals(ext)) {
-                          cmd.add("-c:a");
-                          cmd.add("libmp3lame");
-                          cmd.add("-q:a");
-                          cmd.add("2");
-                      } else if ("wav".equals(ext)) {
-                          cmd.add("-c:a");
-                          cmd.add("pcm_s16le");
-                      } else {
-                          cmd.add("-c:a");
-                          cmd.add("aac");
-                          cmd.add("-b:a");
-                          cmd.add("192k");
-                      }
-                      cmd.add(out.getAbsolutePath());
-
-                      ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
+                      ex = new MediaExtractor();
+                      ex.setDataSource(ctx, uri, null);
+                      return copy(ex, displayName, outDir);
+                  } catch (Throwable t) {
+                      return new Result(null, "قراءة الملف فشلت: " + cls(t) + " " + msg(t));
+                  } finally {
                       try {
-                          Map<String, String> env = pb.environment();
-                          String libs = libPath(ctx);
-                          if (libs != null) {
-                              String old = env.get("LD_LIBRARY_PATH");
-                              env.put("LD_LIBRARY_PATH", old == null || old.isEmpty() ? libs : libs + ":" + old);
-                          }
-                          env.put("HOME", ctx.getCacheDir().getAbsolutePath());
-                          env.put("TMPDIR", ctx.getCacheDir().getAbsolutePath());
+                          if (ex != null) ex.release();
                       } catch (Throwable ignored) {
                       }
-                      Process p = pb.start();
-                      current = p;
-                      p.waitFor();
-                      current = null;
-                      if (out.isFile() && out.length() > 1024) return out;
-                      out.delete();
-                  } catch (Throwable ignored) {
                   }
-                  return null;
+              }
+
+              public static Result extract(Context ctx, File in, String displayName, File outDir) {
+                  MediaExtractor ex = null;
+                  try {
+                      ex = new MediaExtractor();
+                      ex.setDataSource(in.getAbsolutePath());
+                      return copy(ex, displayName, outDir);
+                  } catch (Throwable t) {
+                      return new Result(null, "قراءة الملف فشلت: " + cls(t) + " " + msg(t));
+                  } finally {
+                      try {
+                          if (ex != null) ex.release();
+                      } catch (Throwable ignored) {
+                      }
+                  }
+              }
+
+              private static Result copy(MediaExtractor ex, String displayName, File outDir) {
+                  if (outDir == null) return new Result(null, "مجلد الحفظ مش متاح.");
+                  if (!outDir.exists()) outDir.mkdirs();
+
+                  MediaMuxer mux = null;
+                  File out = null;
+                  try {
+                      int track = -1;
+                      MediaFormat fmt = null;
+                      int count = ex.getTrackCount();
+                      for (int i = 0; i < count; i++) {
+                          MediaFormat f = ex.getTrackFormat(i);
+                          String mime = f.containsKey(MediaFormat.KEY_MIME) ? f.getString(MediaFormat.KEY_MIME) : null;
+                          if (mime != null && mime.startsWith("audio/")) {
+                              track = i;
+                              fmt = f;
+                              break;
+                          }
+                      }
+                      if (track < 0) {
+                          return new Result(null, "الملف ده مفيهوش تراك صوت (فيديو من غير صوت).");
+                      }
+                      ex.selectTrack(track);
+
+                      String base = displayName;
+                      if (base == null || base.trim().isEmpty()) base = "صوت";
+                      int dot = base.lastIndexOf('.');
+                      if (dot > 0) base = base.substring(0, dot);
+                      base = base.replaceAll("[\\\\/:*?\"<>|]+", " ").trim();
+                      if (base.isEmpty()) base = "صوت";
+                      if (base.length() > 80) base = base.substring(0, 80).trim();
+
+                      out = new File(outDir, base + ".m4a");
+                      if (out.exists()) out.delete();
+
+                      mux = new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+                      int dst = mux.addTrack(fmt);
+                      mux.start();
+
+                      ByteBuffer buf = ByteBuffer.allocate(1024 * 1024);
+                      android.media.MediaCodec.BufferInfo info = new android.media.MediaCodec.BufferInfo();
+                      while (true) {
+                          int size = ex.readSampleData(buf, 0);
+                          if (size < 0) break;
+                          info.offset = 0;
+                          info.size = size;
+                          info.presentationTimeUs = ex.getSampleTime();
+                          info.flags = ex.getSampleFlags();
+                          mux.writeSampleData(dst, buf, info);
+                          ex.advance();
+                      }
+                      mux.stop();
+                      mux.release();
+                      mux = null;
+
+                      if (out.isFile() && out.length() > 1024) return new Result(out, null);
+                      return new Result(null, "الملف طلع فاضي بعد الاستخراج.");
+                  } catch (Throwable t) {
+                      return new Result(null, "فشل استخراج الصوت: " + cls(t) + " " + msg(t));
+                  } finally {
+                      try {
+                          if (mux != null) mux.release();
+                      } catch (Throwable ignored) {
+                      }
+                  }
+              }
+
+              private static String cls(Throwable t) {
+                  return t == null ? "" : t.getClass().getSimpleName();
+              }
+
+              private static String msg(Throwable t) {
+                  if (t == null) return "";
+                  String m = t.getMessage();
+                  return m == null ? "" : m;
               }
           }
           APPFILE12
