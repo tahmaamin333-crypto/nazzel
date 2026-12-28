@@ -149,8 +149,14 @@ public class MainActivity extends AppCompatActivity {
         etUrl.setHintTextColor(0xFF6B7C93);
         etUrl.setTextColor(TEXT);
         etUrl.setTextSize(14);
-        etUrl.setSingleLine(true);
-        etUrl.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
+        etUrl.setSingleLine(false);
+        etUrl.setMinLines(1);
+        etUrl.setMaxLines(5);
+        etUrl.setHorizontallyScrolling(false);
+        etUrl.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        etUrl.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_VARIATION_URI);
         etUrl.setBackground(box(CARD, 14));
         etUrl.setPadding(dp(14), dp(14), dp(14), dp(14));
         root.addView(etUrl, lp(-1, -2, 0, 0, 0, 14));
@@ -235,7 +241,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void showEngine() {
         String v = version();
-        tvEngine.setText(v.isEmpty() ? "المحرك: جاهز" : "المحرك: yt-dlp " + v);
+        if (v.isEmpty()) {
+            tvEngine.setText("المحرك: جاهز");
+        } else {
+            tvEngine.setText(v.toLowerCase().startsWith("yt-dlp") ? "المحرك: " + v : "المحرك: yt-dlp " + v);
+        }
     }
 
     private void initEngine() {
@@ -352,14 +362,25 @@ public class MainActivity extends AppCompatActivity {
             setStatus("المحرك لسه بيجهّز...", MUTED);
             return;
         }
-        final String rawUrl = etUrl.getText().toString().trim();
-        if (TextUtils.isEmpty(rawUrl)) {
+        final String pasted = etUrl.getText().toString().trim();
+        if (TextUtils.isEmpty(pasted)) {
             toast("حط الرابط الأول");
             return;
         }
-        if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-            toast("الرابط لازم يبدأ بـ http أو https");
+        java.util.List<String> found = UrlExtract.all(pasted);
+        if (found.isEmpty()) {
+            tvResult.setVisibility(View.VISIBLE);
+            tvResult.setTextColor(ERR);
+            tvResult.setText("مفيش رابط في الكلام اللي لصقته.\nانسخ الرابط نفسه من زرار المشاركة وارجع الصقه.");
+            setStatus("مفيش رابط في النص", ERR);
             return;
+        }
+        final String rawUrl = found.get(0);
+        etUrl.setText(rawUrl);
+        if (found.size() > 1) {
+            setStatus("لقيت " + found.size() + " روابط، هينزّل الأول: " + rawUrl, MUTED);
+        } else if (!rawUrl.equals(pasted)) {
+            setStatus("الرابط اللي هينزّله: " + rawUrl, MUTED);
         }
         if (Build.VERSION.SDK_INT < 29
                 && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
