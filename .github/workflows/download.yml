@@ -63,7 +63,7 @@ jobs:
           attempt() {
             rm -rf out && mkdir -p out
             yt-dlp --no-playlist --no-progress --newline --retries 3 \
-              --paths "home:out" --output "%(title).70B [%(id)s].%(ext)s" \
+              --paths "home:out" --output "%(title)s [%(id)s].%(ext)s" \
               "${ARGS[@]}" $1 -- "$URL_IN" > work/log.txt 2>&1
           }
 
@@ -102,12 +102,23 @@ jobs:
           fi
 
           ASSET=$(python3 - "$FILE" <<'PY'
-          import os, re, sys
+          import os, re, sys, unicodedata
           p = sys.argv[1]
           stem, ext = os.path.splitext(os.path.basename(p))
-          s = re.sub(r'[\\/:*?"<>|]+', ' ', stem)
-          s = re.sub(r'\s+', ' ', s).strip() or 'media'
-          print(s[:70].strip() + ext)
+          m = re.search(r'\[([A-Za-z0-9_-]+)\]\s*$', stem)
+          vid = m.group(1) if m else ''
+          if m:
+              stem = stem[:m.start()]
+          keep = []
+          for ch in stem:
+              cat = unicodedata.category(ch)
+              if cat[0] in ('L', 'N') or ch in ' -_.':
+                  keep.append(ch)
+          s = re.sub(r'\s+', ' ', ''.join(keep)).strip(' .-_')
+          s = s[:55].strip(' .-_')
+          if not s:
+              s = 'media'
+          print((s + ('-' + vid if vid else '')).strip() + ext)
           PY
           )
           mv -- "$FILE" "out/$ASSET"
@@ -124,6 +135,7 @@ jobs:
           HOST: ${{ steps.dl.outputs.host }}
         run: |
           set -euo pipefail
+          set -f
           mkdir -p work
           exec > >(tee work/publish.log) 2>&1
           TAG=downloads
