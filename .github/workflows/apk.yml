@@ -62,8 +62,8 @@ jobs:
                   applicationId 'com.amin.nazzel'
                   minSdk 24
                   targetSdk 34
-                  versionCode 14
-                  versionName '2.3'
+                  versionCode 15
+                  versionName '2.4'
                   buildConfigField "String", "BRIDGE_URL", '"https://script.google.com/macros/s/AKfycbxXU80lVXwTwo-H3DHtJT7N6oR9KR2FKYWMT8RmouMQl-Lh8ReHtnHlZ4nA08MsR1RV/exec"'
 
                   ndk {
@@ -172,6 +172,7 @@ jobs:
           package com.amin.nazzel;
 
           import android.Manifest;
+          import android.app.AlertDialog;
           import android.app.Activity;
           import android.content.ClipData;
           import android.content.ClipboardManager;
@@ -262,6 +263,8 @@ jobs:
               private final Handler ui = new Handler(Looper.getMainLooper());
               private volatile boolean busy = false;
               private volatile boolean engineReady = false;
+              private volatile String bundledVersion = "";
+              private volatile String lastDiag = "";
               private volatile boolean stopRequested = false;
               private volatile String lastLine = "";
               private String lastError = "";
@@ -428,6 +431,12 @@ jobs:
                   list.setOrientation(LinearLayout.VERTICAL);
                   root.addView(list, lp(-1, -2, 0, 12));
 
+                  Button btnDiag = button("تشخيص", 0x00000000);
+                  btnDiag.setTextSize(12);
+                  btnDiag.setTextColor(MUTED);
+                  btnDiag.setOnClickListener(v -> showDiagnostics());
+                  root.addView(btnDiag, lp(-1, dp(44), 0, 0));
+
                   Button btnUpdate = button("تحديث المحرك", 0x00000000);
                   btnUpdate.setTextSize(12);
                   btnUpdate.setTextColor(MUTED);
@@ -545,6 +554,7 @@ jobs:
                       try {
                           YoutubeDL.getInstance().init(getApplicationContext());
                           final String bundled = version();
+                          bundledVersion = bundled;
                           ui.post(() -> {
                               showEngine();
                               setStatus("بتأكد من نسخة المحرك...", MUTED);
@@ -828,6 +838,8 @@ jobs:
                   req.addOption("--socket-timeout", "30");
                   req.addOption("--retries", "5");
                   req.addOption("-o", dir.getAbsolutePath() + "/%(title)s [%(id)s].%(ext)s");
+                  File qjs = qjsBinary();
+                  if (qjs != null) req.addOption("--js-runtimes", "quickjs:" + qjs.getAbsolutePath());
                   if ("mp4".equals(fmt)) {
                       req.addOption("-f", "b[ext=mp4]/b");
                   } else {
@@ -837,6 +849,129 @@ jobs:
               }
 
               /** مسار ffmpeg لو اتنزّل جوّه التطبيق، وإلا null. */
+              /** بينسخ libqjs.so كملف اسمه qjs قابل للتنفيذ (yt-dlp بيدور على الاسم ده بالظبط). */
+              private File qjsBinary() {
+                  try {
+                      File src = new File(getApplicationInfo().nativeLibraryDir, "libqjs.so");
+                      if (!src.isFile()) return null;
+                      File dir = new File(getFilesDir(), "bin");
+                      if (!dir.exists()) dir.mkdirs();
+                      File dst = new File(dir, "qjs");
+                      if (!dst.isFile() || dst.length() != src.length()) {
+                          copyFile(src, dst);
+                      }
+                      dst.setExecutable(true, false);
+                      dst.setReadable(true, false);
+                      return dst.isFile() ? dst : null;
+                  } catch (Throwable t) {
+                      return null;
+                  }
+              }
+
+              private void copyFile(File src, File dst) throws Exception {
+                  try (InputStream is = new FileInputStream(src); OutputStream os = new FileOutputStream(dst)) {
+                      byte[] b = new byte[65536];
+                      int n;
+                      while ((n = is.read(b)) > 0) os.write(b, 0, n);
+                  }
+              }
+
+              // ---------- التشخيص ----------
+
+              private void showDiagnostics() {
+                  final TextView tv = new TextView(this);
+                  tv.setTextSize(11);
+                  tv.setTextColor(TEXT);
+                  tv.setTextIsSelectable(true);
+                  tv.setPadding(dp(12), dp(12), dp(12), dp(12));
+                  tv.setText(diagText(lastDiag));
+
+                  ScrollView sc = new ScrollView(this);
+                  sc.addView(tv);
+
+                  AlertDialog dlg = new AlertDialog.Builder(this)
+                          .setTitle("تشخيص")
+                          .setView(sc)
+                          .setPositiveButton("اختبر", null)
+                          .setNegativeButton("إغلاق", null)
+                          .create();
+                  dlg.setOnShowListener(d -> {
+                      dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                          tv.setText(diagText("بختبر دلوقتي… (لينك يوتيوب تجريبي، ممكن ياخد دقيقة)"));
+                          new Thread(() -> {
+                              String res = runDiagTest();
+                              lastDiag = res;
+                              ui.post(() -> tv.setText(diagText(res)));
+                          }).start();
+                      });
+                  });
+                  dlg.show();
+              }
+
+              private String diagText(String test) {
+                  File qjs = qjsBinary();
+                  StringBuilder sb = new StringBuilder();
+                  sb.append("النسخة المدمجة: ").append(bundledVersion.isEmpty() ? "—" : bundledVersion).append("\n");
+                  sb.append("النسخة الحالية: ").append(version()).append("\n");
+                  sb.append("جاهز للتنزيل: ").append(engineReady ? "أيوه" : "لأ").append("\n");
+                  sb.append("JS runtime: ").append(qjs == null ? "مش موجود" : qjs.getAbsolutePath()).append("\n");
+                  sb.append("  موجود: ").append(qjs != null && qjs.isFile()).append(" | قابل للتنفيذ: ").append(qjs != null && qjs.canExecute()).append("\n");
+                  sb.append("ejs: مع المحرك اللي بيتحدّث (الـzipapp فيه ejs) — الاختبار بيأكد\n");
+                  if (test != null && !test.isEmpty()) {
+                      sb.append("\n--- الاختبار ---\n").append(test);
+                  }
+                  return sb.toString();
+              }
+
+              /** تنزيل تجريبي على لينك ثابت، بيرجّع تقرير كامل. */
+              private String runDiagTest() {
+                  StringBuilder sb = new StringBuilder();
+                  File dir = new File(getExternalFilesDir(null), "diag");
+                  try {
+                      if (dir.exists()) {
+                          File[] old = dir.listFiles();
+                          if (old != null) for (File f : old) f.delete();
+                      } else dir.mkdirs();
+
+                      String url = "https://www.youtube.com/shorts/32szoMFojAk";
+                      YoutubeDLRequest req = buildReq(url, dir, "m4a", false);
+                      req.addOption("-v");
+                      sb.append("الأمر: ").append(url).append("  [m4a]\n");
+                      sb.append("الخيارات: --no-playlist --socket-timeout 30 --retries 5 -o %(title)s [%(id)s].%(ext)s");
+                      File qjs = qjsBinary();
+                      if (qjs != null) sb.append(" --js-runtimes quickjs:").append(qjs.getAbsolutePath());
+                      sb.append(" -v\n\n");
+
+                      YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req, "diag", null);
+                      sb.append("exit code: ").append(resp == null ? "null" : resp.getExitCode()).append("\n\n");
+                      String err = resp == null ? "" : resp.getErr();
+                      sb.append("آخر ٥ سطور من المخرجات:\n").append(lastLines(err, 5)).append("\n\n");
+
+                      File out = newestFile(dir);
+                      if (out == null) {
+                          sb.append("النتيجة: مفيش ملف نزل\n");
+                      } else {
+                          MediaCheck.Result c = MediaCheck.check(this, out, extensionOf(out.getName()));
+                          sb.append("الملف: ").append(out.getName()).append(" (").append(out.length()).append(" بايت)\n");
+                          sb.append("MediaCheck: ").append(c.ok ? "سليم ✅" : "بايظ ❌ — " + c.reason).append("\n");
+                      }
+                  } catch (Throwable t) {
+                      sb.append("استثناء: ").append(describe(t)).append("\n");
+                  }
+                  return sb.toString();
+              }
+
+              private String lastLines(String s, int n) {
+                  if (s == null || s.trim().isEmpty()) return "(مفيش مخرجات)";
+                  String[] lines = s.trim().split("\n");
+                  StringBuilder sb = new StringBuilder();
+                  int start = Math.max(0, lines.length - n);
+                  for (int i = start; i < lines.length; i++) {
+                      sb.append(lines[i]).append("\n");
+                  }
+                  return sb.toString().trim();
+              }
+
               private String extensionOf(String name) {
                   if (name == null) return "m4a";
                   int i = name.lastIndexOf('.');
