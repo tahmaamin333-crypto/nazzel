@@ -500,48 +500,105 @@ public class MainActivity extends AppCompatActivity {
             if (old != null) for (File f : old) f.delete();
         } else dir.mkdirs();
 
+        ui.post(() -> setStatus("بدأت التنزيل...", MUTED));
+        YoutubeDLResponse resp = YoutubeDL.getInstance().execute(buildReq(url, dir, fmt, true), processId, progressCallback);
+
+        if (stopRequested) {
+            deleteChildren(dir);
+            throw new Exception("اتلغى");
+        }
+
+        boolean nativeAudio = false;
+        if (resp != null && resp.getExitCode() != 0) {
+            String errText = resp.getErr() == null ? "" : resp.getErr();
+            boolean ffmpegMissing = errText.toLowerCase().contains("ffmpeg");
+            if (!ffmpegMissing) {
+                throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")\n" + tailOf(errText, 500));
+            }
+            // التحويل مش متاح: نزّل الصوت زي ما هو وأهم حاجة إن الملف ينزل
+            deleteChildren(dir);
+            ui.post(() -> setStatus("التحويل مش متاح — بنزّل الصوت بصيغته الأصلية...", MUTED));
+            resp = YoutubeDL.getInstance().execute(buildReq(url, dir, fmt, false), processId, progressCallback);
+            nativeAudio = true;
+            if (resp != null && resp.getExitCode() != 0) {
+                throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")\n" + tailOf(resp.getErr(), 500));
+            }
+        }
+        if (stopRequested) {
+            deleteChildren(dir);
+            throw new Exception("اتلغى");
+        }
+
+        File out = newestFile(dir);
+        if (out == null) throw new Exception("التنزيل خلص من غير ملف");
+
+        String ext = extensionOf(out.getName());
+        String title = titleOf(out.getName());
+        Uri uri = publish(out, nativeAudio ? ext : fmt, out.getName());
+        addRecord(title, out.getName(), out.length(), uri);
+        final long size = out.length();
+        final boolean wasNative = nativeAudio;
+        final String extFinal = ext;
+        ui.post(() -> {
+            setWorking(false, "");
+            lastUri = uri;
+            if (wasNative) {
+                showResult("نزّل الصوت بصيغة " + extFinal + " (" + human(size) + ")، التحويل لـMP3 هيتوفر في النسخة الجاية.\nاتحفظ في مجلد Download/نزل", OK);
+            } else {
+                showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في مجلد Download/نزل", OK);
+            }
+            if (uri != null) btnOpen.setVisibility(View.VISIBLE);
+            setStatus("تم", OK);
+            renderList();
+        });
+    }
+
+    /** يبني طلب التنزيل. withPost=false يعني من غير أي تحويل (لو ffmpeg مش موجود). */
+    private YoutubeDLRequest buildReq(String url, File dir, String fmt, boolean withPost) {
         YoutubeDLRequest req = new YoutubeDLRequest(url);
         req.addOption("--no-mtime");
         req.addOption("--no-playlist");
         req.addOption("--socket-timeout", "30");
         req.addOption("--retries", "5");
         req.addOption("-o", dir.getAbsolutePath() + "/%(title)s [%(id)s].%(ext)s");
+        String ff = ffmpegPath();
+        if (ff != null) req.addOption("--ffmpeg-location", ff);
         if ("mp4".equals(fmt)) {
             req.addOption("-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b");
-            req.addOption("--merge-output-format", "mp4");
-        } else {
+            if (withPost) req.addOption("--merge-output-format", "mp4");
+        } else if (withPost) {
             req.addOption("-f", "bestaudio/best");
             req.addOption("-x");
             req.addOption("--audio-format", fmt);
             req.addOption("--audio-quality", "0");
+        } else {
+            req.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best");
         }
+        return req;
+    }
 
-        ui.post(() -> setStatus("بدأت التنزيل...", MUTED));
-        YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req, processId, progressCallback);
-
-        if (stopRequested) {
-            deleteChildren(dir);
-            throw new Exception("اتلغى");
+    /** مسار ffmpeg لو اتنزّل جوّه التطبيق، وإلا null. */
+    private String ffmpegPath() {
+        try {
+            File base = getNoBackupFilesDir();
+            File direct = new File(base, "ffmpeg");
+            if (direct.isFile()) return direct.getAbsolutePath();
+            File[] list = base.listFiles();
+            if (list != null) {
+                for (File f : list) {
+                    if (f.isFile() && f.getName().toLowerCase().contains("ffmpeg")) return f.getAbsolutePath();
+                }
+            }
+        } catch (Throwable ignored) {
         }
-        if (resp != null && resp.getExitCode() != 0) {
-            throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")\n" + tailOf(resp.getErr(), 500));
-        }
-        File out = newestFile(dir);
-        if (out == null) throw new Exception("التنزيل خلص من غير ملف");
+        return null;
+    }
 
-        String title = titleOf(out.getName());
-        Uri uri = publish(out, fmt, out.getName());
-        addRecord(title, out.getName(), out.length(), uri);
-        final String name = out.getName();
-        final long size = out.length();
-        ui.post(() -> {
-            setWorking(false, "");
-            lastUri = uri;
-            showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في مجلد Download/نزل", OK);
-            if (uri != null) btnOpen.setVisibility(View.VISIBLE);
-            setStatus("تم", OK);
-            renderList();
-        });
+    private String extensionOf(String name) {
+        if (name == null) return "m4a";
+        int i = name.lastIndexOf('.');
+        if (i < 0 || i == name.length() - 1) return "m4a";
+        return name.substring(i + 1).toLowerCase();
     }
 
     private void serverFetch(String rawUrl, String fmt) throws Exception {
@@ -901,9 +958,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private Uri publish(File src, String fmt, String displayName) throws Exception {
+        String f = fmt == null ? "" : fmt.toLowerCase();
         String mime = "audio/mpeg";
-        if ("wav".equals(fmt)) mime = "audio/wav";
-        if ("mp4".equals(fmt)) mime = "video/mp4";
+        if ("wav".equals(f)) mime = "audio/wav";
+        else if ("mp4".equals(f)) mime = "video/mp4";
+        else if ("m4a".equals(f)) mime = "audio/mp4";
+        else if ("webm".equals(f)) mime = "audio/webm";
+        else if ("opus".equals(f) || "ogg".equals(f)) mime = "audio/ogg";
 
         if (Build.VERSION.SDK_INT >= 29) {
             ContentValues cv = new ContentValues();
