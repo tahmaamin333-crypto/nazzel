@@ -101,6 +101,12 @@ jobs:
             exit 1
           fi
 
+          python3 - "$FILE" > work/title.txt <<'PY'
+          import os, re, sys
+          stem = os.path.splitext(os.path.basename(sys.argv[1]))[0]
+          m = re.search(r'\s*\[[A-Za-z0-9_-]+\]\s*$', stem)
+          print((stem[:m.start()] if m else stem).strip())
+          PY
           ASSET=$(python3 - "$FILE" <<'PY'
           import os, re, sys, unicodedata
           p = sys.argv[1]
@@ -133,6 +139,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ASSET: ${{ steps.dl.outputs.asset }}
           HOST: ${{ steps.dl.outputs.host }}
+          FMT: ${{ inputs.format }}
         run: |
           set -euo pipefail
           set -f
@@ -153,6 +160,38 @@ jobs:
             echo ""
             echo "[$ASSET]($LINK)"
           } >> "$GITHUB_STEP_SUMMARY"
+          python3 - "$ASSET" "$LINK" <<'PY'
+          import json, os, sys
+          asset, link = sys.argv[1], sys.argv[2]
+          title = ''
+          try:
+              title = open('work/title.txt', encoding='utf-8').read().strip()
+          except Exception:
+              pass
+          size = 0
+          try:
+              size = os.path.getsize(os.path.join('out', asset))
+          except Exception:
+              pass
+          rid = os.environ.get('GITHUB_RUN_ID', '')
+          res = {
+              'run_id': rid,
+              'title': title,
+              'asset': asset,
+              'size': size,
+              'format': os.environ.get('FMT', ''),
+              'link': link,
+          }
+          os.makedirs('results', exist_ok=True)
+          with open(os.path.join('results', rid + '.json'), 'w', encoding='utf-8') as f:
+              json.dump(res, f, ensure_ascii=False)
+          print('saved results/' + rid + '.json')
+          PY
+          git config user.name "nazzel-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add results || true
+          git commit -m "نتيجة التشغيل ${{ github.run_id }}" || true
+          git push origin HEAD:main || true
           echo "::notice title=لينك التنزيل::$LINK"
           echo "$LINK"
 
