@@ -738,19 +738,19 @@ public class MainActivity extends AppCompatActivity {
     private void pickFile() {
         pickStep("فتحت الملفات…");
         try {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
+            i.setType("video/*");
             i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "audio/*"});
             startActivityForResult(i, REQ_PICK);
         } catch (Throwable t) {
-            pickStep("OPEN_DOCUMENT مش متاح (" + describe(t) + ") — بجرّب منتقي تاني…");
+            pickStep("GET_CONTENT مش متاح (" + describe(t) + ") — بجرّب منتقي تاني…");
             try {
-                Intent i2 = new Intent(Intent.ACTION_GET_CONTENT);
+                Intent i2 = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 i2.addCategory(Intent.CATEGORY_OPENABLE);
-                i2.setType("*/*");
+                i2.setType("video/*");
                 i2.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "audio/*"});
-                startActivityForResult(Intent.createChooser(i2, "اختار ملف"), REQ_PICK);
+                startActivityForResult(i2, REQ_PICK);
             } catch (Throwable t2) {
                 pickStep("فشل فتح ملفات التليفون: " + describe(t2));
                 showResult("مش قادر أفتح ملفات التليفون على الجهاز ده.\n" + describe(t2), ERR);
