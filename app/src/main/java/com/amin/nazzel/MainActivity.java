@@ -457,13 +457,14 @@ public class MainActivity extends AppCompatActivity {
             });
             serverFetch(rawUrl, fmt);
         } catch (Throwable t) {
+            final String e1 = err == null ? "" : err;
             final String e2 = describe(t);
             ui.post(() -> {
                 setWorking(false, "");
-                showResult("فشل التنزيل المباشر: " + err + "\nوفشل السيرفر كمان: " + e2
+                showResult("فشل التنزيل المباشر: " + e1 + "\nوفشل السيرفر كمان: " + e2
                         + "\n\nتقدر تسجّل الصوت من الموقع بدل التنزيل.", ERR);
                 btnCopy.setVisibility(View.VISIBLE);
-                lastError = "مباشر: " + err + "\nسيرفر: " + e2;
+                lastError = "مباشر: " + e1 + "\nسيرفر: " + e2;
             });
         }
     }
