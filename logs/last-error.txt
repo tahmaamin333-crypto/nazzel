@@ -1,12 +1,10 @@
-run: 52311984402
+run: 52312323726
 format: mp3
-host: www.youtube.com
-time: 2026-12-28T14:10:11Z
+host: vimeo.com
+time: 2026-12-28T14:12:05Z
 ---
-[youtube] Extracting URL: (الرابط)
-[youtube] aqz-KE-bpKQ: Downloading webpage
-[youtube] aqz-KE-bpKQ: Downloading mweb client config
-[youtube] aqz-KE-bpKQ: Downloading mweb player API JSON
-WARNING: [youtube] No title found in player responses; falling back to title from initial data. Other metadata may also be missing
-ERROR: [youtube] aqz-KE-bpKQ: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies
+[vimeo] Extracting URL: (الرابط)
+[vimeo] 76979871: Downloading webpage
+WARNING: [vimeo] The extractor is attempting impersonation, but no impersonate target is available. If you encounter errors, then see  https://github.com/yt-dlp/yt-dlp#impersonation  for information on installing the required dependencies
+ERROR: [vimeo] 76979871: The web client only works when logged-in. Use --cookies, --cookies-from-browser, --username and --password, --netrc-cmd, or --netrc (vimeo) to provide account credentials. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies
 
