@@ -170,7 +170,7 @@ jobs:
             echo ""
             echo "[$ASSET]($LINK)"
           } >> "$GITHUB_STEP_SUMMARY"
-          python3 - "$ASSET" "$LINK" <<'PY'
+          python3 - "$ASSET" "$LINK" "$SIZE_BYTES" <<'PY'
           import json, os, sys
           asset, link = sys.argv[1], sys.argv[2]
           title = ''
@@ -179,10 +179,13 @@ jobs:
           except Exception:
               pass
           size = 0
-          try:
-              size = os.path.getsize(os.path.join('out', asset))
-          except Exception:
-              pass
+          if len(sys.argv) > 3 and sys.argv[3].isdigit():
+              size = int(sys.argv[3])
+          if not size:
+              try:
+                  size = os.path.getsize(os.path.join('out', asset))
+              except Exception:
+                  pass
           rid = os.environ.get('GITHUB_RUN_ID', '')
           res = {
               'run_id': rid,
