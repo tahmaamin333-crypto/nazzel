@@ -1,0 +1,115 @@
+name: download
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'الرابط (فيديو أو أغنية)'
+        required: true
+        type: string
+      format:
+        description: 'الصيغة المطلوبة'
+        required: true
+        default: mp3
+        type: choice
+        options:
+          - mp3
+          - wav
+          - mp4
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: تجهيز الأدوات
+        run: |
+          python3 -m pip install --quiet --upgrade "yt-dlp[default]"
+          yt-dlp --version
+          ffmpeg -version | head -n1
+
+      - name: تنزيل الملف
+        id: dl
+        env:
+          URL_IN: ${{ inputs.url }}
+          FMT: ${{ inputs.format }}
+        run: |
+          set -u
+          mkdir -p out work
+          HOST=$(python3 -c "import os,urllib.parse;u=os.environ['URL_IN'].strip();print(urllib.parse.urlparse(u).netloc or 'رابط غير صالح')")
+          echo "host=$HOST" >> "$GITHUB_OUTPUT"
+
+          if [ "$FMT" = "mp4" ]; then
+            ARGS=(-f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" --merge-output-format mp4)
+          else
+            ARGS=(-f "bestaudio/best" -x --audio-format "$FMT" --audio-quality 0)
+          fi
+
+          set +e
+          yt-dlp --no-playlist --no-progress --newline --retries 3 \
+            --paths "home:out" --output "%(title).70B [%(id)s].%(ext)s" \
+            "${ARGS[@]}" -- "$URL_IN" > work/log.txt 2>&1
+          CODE=$?
+          set -e
+
+          if [ "$CODE" -ne 0 ]; then
+            {
+              echo "### التنزيل فشل"
+              echo ""
+              echo "**الموقع:** $HOST"
+              echo ""
+              echo '```'
+              tail -n 25 work/log.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::فشل تنزيل الرابط من $HOST"
+            exit 1
+          fi
+
+          FILE=$(find out -maxdepth 1 -type f | head -n1)
+          if [ -z "$FILE" ]; then
+            echo "::error::التنزيل خلص من غير ما يطلع ملف من $HOST"
+            exit 1
+          fi
+
+          ASSET=$(python3 - "$FILE" <<'PY'
+          import os, re, sys
+          p = sys.argv[1]
+          stem, ext = os.path.splitext(os.path.basename(p))
+          s = re.sub(r'[\\/:*?"<>|]+', ' ', stem)
+          s = re.sub(r'\s+', ' ', s).strip() or 'media'
+          print(s[:70].strip() + ext)
+          PY
+          )
+          mv -- "$FILE" "out/$ASSET"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+          ls -l "out/$ASSET"
+
+      - name: نشر الملف في نسخة التنزيل
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ steps.dl.outputs.asset }}
+          HOST: ${{ steps.dl.outputs.host }}
+        run: |
+          set -euo pipefail
+          TAG=downloads
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "نزّل — الملفات الجاهزة" \
+              --notes "كل ملف هنا نتيجة تشغيل حقيقي لأداة التنزيل. الرابط اللي تحت كل ملف هو لينك تنزيل مباشر."
+          fi
+          gh release upload "$TAG" "out/$ASSET" --clobber
+          LINK=$(python3 -c "import sys,urllib.parse;print('https://github.com/'+sys.argv[1]+'/releases/download/'+sys.argv[2]+'/'+urllib.parse.quote(sys.argv[3]))" "$GITHUB_REPOSITORY" "$TAG" "$ASSET")
+          echo "link=$LINK" >> "$GITHUB_OUTPUT"
+          {
+            echo "### الملف جاهز"
+            echo ""
+            echo "**الموقع:** $HOST"
+            echo ""
+            echo "[$ASSET]($LINK)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=لينك التنزيل::$LINK"
+          echo "$LINK"
