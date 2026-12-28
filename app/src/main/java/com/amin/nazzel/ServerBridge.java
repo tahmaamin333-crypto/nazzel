@@ -51,6 +51,9 @@ public final class ServerBridge {
     }
 
     private static String get(String u) throws Exception {
+        // كسر الكاش: جوجل بتخزّن ردود /exec مؤقتاً، فكل طلب لازم يبقى مختلف
+        String sep = u.contains("?") ? "&" : "?";
+        u = u + sep + "t=" + System.currentTimeMillis();
         HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
         c.setConnectTimeout(20000);
         c.setReadTimeout(40000);
