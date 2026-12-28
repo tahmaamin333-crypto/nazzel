@@ -151,8 +151,18 @@ jobs:
               --notes "كل ملف هنا نتيجة تشغيل حقيقي لأداة التنزيل. اللينك اللي تحت كل ملف هو لينك تنزيل مباشر."
           fi
           gh release upload "$TAG" "out/$ASSET" --clobber
-          LINK=$(python3 -c "import sys,urllib.parse;print('https://github.com/'+sys.argv[1]+'/releases/download/'+sys.argv[2]+'/'+urllib.parse.quote(sys.argv[3]))" "$GITHUB_REPOSITORY" "$TAG" "$ASSET")
+          SIZE_BYTES=$(stat -c %s "out/$ASSET")
+          REAL_NAME=$(gh release view "$TAG" --json assets --jq "[.assets[] | select(.size == $SIZE_BYTES)] | last | .name")
+          LINK=$(gh release view "$TAG" --json assets --jq "[.assets[] | select(.size == $SIZE_BYTES)] | last | .url")
+          if [ -z "${LINK:-}" ] || [ "$LINK" = "null" ]; then
+            echo "::error::مقدرتش ألاقي اللينك الحقيقي بعد الرفع"
+            exit 1
+          fi
+          if [ -n "${REAL_NAME:-}" ] && [ "$REAL_NAME" != "null" ]; then
+            ASSET="$REAL_NAME"
+          fi
           echo "link=$LINK" >> "$GITHUB_OUTPUT"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
           {
             echo "### الملف جاهز"
             echo ""
