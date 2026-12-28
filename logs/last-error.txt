@@ -1,10 +1,10 @@
-run: 52315201924
+run: 52358601935
 format: mp3
-host: vimeo.com
-time: 2026-12-28T14:28:07Z
+time: 2026-12-28T18:31:13Z
 ---
-[vimeo] Extracting URL: (الرابط)
-[vimeo] 76979871: Downloading webpage
-WARNING: [vimeo] The extractor is attempting impersonation, but no impersonate target is available. If you encounter errors, then see  https://github.com/yt-dlp/yt-dlp#impersonation  for information on installing the required dependencies
-ERROR: [vimeo] 76979871: The web client only works when logged-in. Use --cookies, --cookies-from-browser, --username and --password, --netrc-cmd, or --netrc (vimeo) to provide account credentials. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies
-
+[publish]
+out/vidssave.com متحصن _ الخال El Khal – Mota7sen (Official Mu [2387781948.mp3: syntax error in pattern
+---
+[files]
+total 8836
+-rw-r--r-- 1 runner runner 9046793 Dec 28 18:31 vidssave.com متحصن _ الخال El Khal – Mota7sen (Official Mu [2387781948.mp3
