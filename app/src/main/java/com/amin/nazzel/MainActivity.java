@@ -70,6 +70,7 @@ public class MainActivity extends AppCompatActivity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean busy = false;
+    private volatile boolean engineReady = false;
     private volatile String lastLine = "";
     private String lastError = "";
     private Uri lastUri = null;
@@ -239,7 +240,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void initEngine() {
         setStatus("بجهّز المحرك... أول مرة بتاخد شوية ثواني", MUTED);
-        btnGo.setEnabled(false);
+        btnGo.setEnabled(true);
+        engineReady = false;
         new Thread(() -> {
             try {
                 YoutubeDL.getInstance().init(getApplicationContext());
@@ -257,6 +259,7 @@ public class MainActivity extends AppCompatActivity {
                 ui.post(() -> {
                     showEngine();
                     setStatus(note, OK);
+                    engineReady = true;
                     btnGo.setEnabled(true);
                 });
             } catch (Throwable t) {
@@ -264,6 +267,7 @@ public class MainActivity extends AppCompatActivity {
                 ui.post(() -> {
                     tvEngine.setText("المحرك: فشل التجهيز");
                     setStatus("المحرك مشتغلش: " + msg, ERR);
+                    engineReady = false;
                     btnGo.setEnabled(true);
                 });
             }
@@ -275,7 +279,6 @@ public class MainActivity extends AppCompatActivity {
             toast("فيه تنزيل شغال دلوقتي");
             return;
         }
-        btnGo.setEnabled(false);
         if (manual) setStatus("بحدّث المحرك...", MUTED);
         new Thread(() -> {
             try {
@@ -342,6 +345,11 @@ public class MainActivity extends AppCompatActivity {
     private void startDownload() {
         if (busy) {
             toast("فيه تنزيل شغال دلوقتي");
+            return;
+        }
+        if (!engineReady) {
+            toast("المحرك لسه بيجهّز، استنى ثانية وجرب تاني");
+            setStatus("المحرك لسه بيجهّز...", MUTED);
             return;
         }
         final String rawUrl = etUrl.getText().toString().trim();
