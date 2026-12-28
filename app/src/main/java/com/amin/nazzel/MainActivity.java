@@ -302,6 +302,10 @@ public class MainActivity extends AppCompatActivity {
         new Thread(() -> {
             try {
                 YoutubeDL.getInstance().init(getApplicationContext());
+                try {
+                    com.yausername.ffmpeg.FFmpeg.getInstance().init(getApplicationContext());
+                } catch (Throwable ignored) {
+                }
                 ui.post(() -> {
                     showEngine();
                     setStatus("بحدّث المحرك لأحدث نسخة...", MUTED);
@@ -515,39 +519,26 @@ public class MainActivity extends AppCompatActivity {
             deleteChildren(dir);
             throw new Exception("اتلغى");
         }
-
-        boolean nativeAudio = false;
         if (resp != null && resp.getExitCode() != 0) {
             String errText = resp.getErr() == null ? "" : resp.getErr();
-            boolean ffmpegMissing = errText.toLowerCase().contains("ffmpeg");
-            if (!ffmpegMissing) {
-                throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")\n" + tailOf(errText, 500));
-            }
-            // التحويل مش متاح: نزّل الصوت زي ما هو وأهم حاجة إن الملف ينزل
-            deleteChildren(dir);
-            ui.post(() -> setStatus("التحويل مش متاح — بنزّل الصوت بصيغته الأصلية...", MUTED));
-            resp = YoutubeDL.getInstance().execute(buildReq(url, dir, fmt, false), processId, progressCallback);
-            nativeAudio = true;
-            if (resp != null && resp.getExitCode() != 0) {
-                throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")\n" + tailOf(resp.getErr(), 500));
-            }
-        }
-        if (stopRequested) {
-            deleteChildren(dir);
-            throw new Exception("اتلغى");
+            throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")\n" + tailOf(errText, 500));
         }
 
         File out = newestFile(dir);
         if (out == null) throw new Exception("التنزيل خلص من غير ملف");
 
-        // أي فيديو اتنزّل بيتحوّل صوت وبيتحفظ صوت لوحده
-        boolean convertedFromVideo = false;
-        if (isVideoExt(extensionOf(out.getName())) && AudioExtractor.available(this)) {
-            ui.post(() -> setStatus("بستخرج الصوت من الفيديو...", MUTED));
-            File audio = AudioExtractor.extract(this, out, dir);
+        // التحويل بيحصل هنا بـffmpeg بتاعنا، مش بطلب من المحرك
+        String downloadedExt = extensionOf(out.getName());
+        boolean isVideoFile = isVideoExt(downloadedExt);
+        String want = "wav".equals(fmt) ? "wav" : ("mp4".equals(fmt) ? null : "mp3");
+        if (want == null && isVideoFile) want = "m4a";
+        boolean converted = false;
+        if (want != null && AudioExtractor.available(this)) {
+            ui.post(() -> setStatus("بحوّل الصوت...", MUTED));
+            File audio = AudioExtractor.extractTo(this, out, dir, null, want);
             if (audio != null && audio.isFile() && audio.length() > 1024) {
                 out = audio;
-                convertedFromVideo = true;
+                converted = true;
             }
         }
 
@@ -556,18 +547,21 @@ public class MainActivity extends AppCompatActivity {
         Uri uri = publish(out, ext, out.getName());
         addRecord(title, out.getName(), out.length(), uri);
         final long size = out.length();
-        final boolean wasNative = nativeAudio;
-        final boolean wasVideo = convertedFromVideo;
+        final boolean didConvert = converted;
+        final boolean wasVideoFile = isVideoFile;
         final String extFinal = ext;
+        final String wantFinal = want == null ? "" : want;
         ui.post(() -> {
             setWorking(false, "");
             lastUri = uri;
-            if (wasVideo) {
+            if (didConvert && wasVideoFile && !"mp4".equals(wantFinal)) {
                 showResult("نزّل الفيديو وحوّله صوت: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
-            } else if (wasNative) {
-                showResult("نزّل الصوت بصيغة " + extFinal + " (" + human(size) + ")، التحويل لـMP3 هيتوفر في النسخة الجاية.\nاتحفظ في مجلد Download/نزل", OK);
+            } else if (didConvert) {
+                showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
+            } else if (!wantFinal.isEmpty()) {
+                showResult("نزّل الصوت بصيغة " + extFinal + " (" + human(size) + ") — التحويل لـ" + wantFinal + " مش متاح على الجهاز ده.\nاتحفظ في مجلد Download/نزل", OK);
             } else {
-                showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في مجلد Download/نزل", OK);
+                showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
             }
             if (uri != null) btnOpen.setVisibility(View.VISIBLE);
             setStatus("تم", OK);
@@ -575,7 +569,10 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    /** يبني طلب التنزيل. withPost=false يعني من غير أي تحويل (لو ffmpeg مش موجود). */
+    /**
+     * يبني طلب التنزيل. المحرك بينزّل الملف زي ما هو بس — من غير أي تحويل ولا دمج،
+     * عشان ما يحتاجش ffmpeg خالص. التحويل بيحصل بعدين بـffmpeg بتاعنا.
+     */
     private YoutubeDLRequest buildReq(String url, File dir, String fmt, boolean withPost) {
         YoutubeDLRequest req = new YoutubeDLRequest(url);
         req.addOption("--no-mtime");
@@ -586,13 +583,7 @@ public class MainActivity extends AppCompatActivity {
         String ff = ffmpegPath();
         if (ff != null) req.addOption("--ffmpeg-location", ff);
         if ("mp4".equals(fmt)) {
-            req.addOption("-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b");
-            if (withPost) req.addOption("--merge-output-format", "mp4");
-        } else if (withPost) {
-            req.addOption("-f", "bestaudio/best");
-            req.addOption("-x");
-            req.addOption("--audio-format", fmt);
-            req.addOption("--audio-quality", "0");
+            req.addOption("-f", "b[ext=mp4]/b");
         } else {
             req.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best");
         }
@@ -601,19 +592,8 @@ public class MainActivity extends AppCompatActivity {
 
     /** مسار ffmpeg لو اتنزّل جوّه التطبيق، وإلا null. */
     private String ffmpegPath() {
-        try {
-            File base = getNoBackupFilesDir();
-            File direct = new File(base, "ffmpeg");
-            if (direct.isFile()) return direct.getAbsolutePath();
-            File[] list = base.listFiles();
-            if (list != null) {
-                for (File f : list) {
-                    if (f.isFile() && f.getName().toLowerCase().contains("ffmpeg")) return f.getAbsolutePath();
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
+        File f = AudioExtractor.ffmpegBinary(this);
+        return f == null ? null : f.getAbsolutePath();
     }
 
     private String extensionOf(String name) {
@@ -726,6 +706,7 @@ public class MainActivity extends AppCompatActivity {
     private void requestStop() {
         stopRequested = true;
         setStatus("بوقف...", MUTED);
+        AudioExtractor.cancel();
         try {
             YoutubeDL.getInstance().destroyProcessById(processId);
         } catch (Throwable ignored) {
