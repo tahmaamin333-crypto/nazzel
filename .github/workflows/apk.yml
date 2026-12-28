@@ -62,9 +62,9 @@ jobs:
                   applicationId 'com.amin.nazzel'
                   minSdk 24
                   targetSdk 34
-                  versionCode 5
-                  versionName '1.4'
-                  buildConfigField "String", "BRIDGE_URL", '""'
+                  versionCode 6
+                  versionName '1.5'
+                  buildConfigField "String", "BRIDGE_URL", '"https://script.google.com/macros/s/AKfycbxXU80lVXwTwo-H3DHtJT7N6oR9KR2FKYWMT8RmouMQl-Lh8ReHtnHlZ4nA08MsR1RV/exec"'
 
                   ndk {
                       abiFilters 'arm64-v8a', 'armeabi-v7a'
