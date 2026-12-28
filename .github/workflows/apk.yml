@@ -62,8 +62,8 @@ jobs:
                   applicationId 'com.amin.nazzel'
                   minSdk 24
                   targetSdk 34
-                  versionCode 10
-                  versionName '1.9'
+                  versionCode 11
+                  versionName '2.0'
                   buildConfigField "String", "BRIDGE_URL", '"https://script.google.com/macros/s/AKfycbxXU80lVXwTwo-H3DHtJT7N6oR9KR2FKYWMT8RmouMQl-Lh8ReHtnHlZ4nA08MsR1RV/exec"'
 
                   ndk {
@@ -474,6 +474,10 @@ jobs:
                   new Thread(() -> {
                       try {
                           YoutubeDL.getInstance().init(getApplicationContext());
+                          try {
+                              com.yausername.ffmpeg.FFmpeg.getInstance().init(getApplicationContext());
+                          } catch (Throwable ignored) {
+                          }
                           ui.post(() -> {
                               showEngine();
                               setStatus("بحدّث المحرك لأحدث نسخة...", MUTED);
@@ -687,39 +691,26 @@ jobs:
                       deleteChildren(dir);
                       throw new Exception("اتلغى");
                   }
-
-                  boolean nativeAudio = false;
                   if (resp != null && resp.getExitCode() != 0) {
                       String errText = resp.getErr() == null ? "" : resp.getErr();
-                      boolean ffmpegMissing = errText.toLowerCase().contains("ffmpeg");
-                      if (!ffmpegMissing) {
-                          throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")\n" + tailOf(errText, 500));
-                      }
-                      // التحويل مش متاح: نزّل الصوت زي ما هو وأهم حاجة إن الملف ينزل
-                      deleteChildren(dir);
-                      ui.post(() -> setStatus("التحويل مش متاح — بنزّل الصوت بصيغته الأصلية...", MUTED));
-                      resp = YoutubeDL.getInstance().execute(buildReq(url, dir, fmt, false), processId, progressCallback);
-                      nativeAudio = true;
-                      if (resp != null && resp.getExitCode() != 0) {
-                          throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")\n" + tailOf(resp.getErr(), 500));
-                      }
-                  }
-                  if (stopRequested) {
-                      deleteChildren(dir);
-                      throw new Exception("اتلغى");
+                      throw new Exception("المحرك رجع خطأ (كود " + resp.getExitCode() + ")\n" + tailOf(errText, 500));
                   }
 
                   File out = newestFile(dir);
                   if (out == null) throw new Exception("التنزيل خلص من غير ملف");
 
-                  // أي فيديو اتنزّل بيتحوّل صوت وبيتحفظ صوت لوحده
-                  boolean convertedFromVideo = false;
-                  if (isVideoExt(extensionOf(out.getName())) && AudioExtractor.available(this)) {
-                      ui.post(() -> setStatus("بستخرج الصوت من الفيديو...", MUTED));
-                      File audio = AudioExtractor.extract(this, out, dir);
+                  // التحويل بيحصل هنا بـffmpeg بتاعنا، مش بطلب من المحرك
+                  String downloadedExt = extensionOf(out.getName());
+                  boolean isVideoFile = isVideoExt(downloadedExt);
+                  String want = "wav".equals(fmt) ? "wav" : ("mp4".equals(fmt) ? null : "mp3");
+                  if (want == null && isVideoFile) want = "m4a";
+                  boolean converted = false;
+                  if (want != null && AudioExtractor.available(this)) {
+                      ui.post(() -> setStatus("بحوّل الصوت...", MUTED));
+                      File audio = AudioExtractor.extractTo(this, out, dir, null, want);
                       if (audio != null && audio.isFile() && audio.length() > 1024) {
                           out = audio;
-                          convertedFromVideo = true;
+                          converted = true;
                       }
                   }
 
@@ -728,18 +719,21 @@ jobs:
                   Uri uri = publish(out, ext, out.getName());
                   addRecord(title, out.getName(), out.length(), uri);
                   final long size = out.length();
-                  final boolean wasNative = nativeAudio;
-                  final boolean wasVideo = convertedFromVideo;
+                  final boolean didConvert = converted;
+                  final boolean wasVideoFile = isVideoFile;
                   final String extFinal = ext;
+                  final String wantFinal = want == null ? "" : want;
                   ui.post(() -> {
                       setWorking(false, "");
                       lastUri = uri;
-                      if (wasVideo) {
+                      if (didConvert && wasVideoFile && !"mp4".equals(wantFinal)) {
                           showResult("نزّل الفيديو وحوّله صوت: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
-                      } else if (wasNative) {
-                          showResult("نزّل الصوت بصيغة " + extFinal + " (" + human(size) + ")، التحويل لـMP3 هيتوفر في النسخة الجاية.\nاتحفظ في مجلد Download/نزل", OK);
+                      } else if (didConvert) {
+                          showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
+                      } else if (!wantFinal.isEmpty()) {
+                          showResult("نزّل الصوت بصيغة " + extFinal + " (" + human(size) + ") — التحويل لـ" + wantFinal + " مش متاح على الجهاز ده.\nاتحفظ في مجلد Download/نزل", OK);
                       } else {
-                          showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في مجلد Download/نزل", OK);
+                          showResult("خلص: " + title + "\n" + human(size) + " — اتحفظ في Download/نزل", OK);
                       }
                       if (uri != null) btnOpen.setVisibility(View.VISIBLE);
                       setStatus("تم", OK);
@@ -747,7 +741,10 @@ jobs:
                   });
               }
 
-              /** يبني طلب التنزيل. withPost=false يعني من غير أي تحويل (لو ffmpeg مش موجود). */
+              /**
+               * يبني طلب التنزيل. المحرك بينزّل الملف زي ما هو بس — من غير أي تحويل ولا دمج،
+               * عشان ما يحتاجش ffmpeg خالص. التحويل بيحصل بعدين بـffmpeg بتاعنا.
+               */
               private YoutubeDLRequest buildReq(String url, File dir, String fmt, boolean withPost) {
                   YoutubeDLRequest req = new YoutubeDLRequest(url);
                   req.addOption("--no-mtime");
@@ -758,13 +755,7 @@ jobs:
                   String ff = ffmpegPath();
                   if (ff != null) req.addOption("--ffmpeg-location", ff);
                   if ("mp4".equals(fmt)) {
-                      req.addOption("-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b");
-                      if (withPost) req.addOption("--merge-output-format", "mp4");
-                  } else if (withPost) {
-                      req.addOption("-f", "bestaudio/best");
-                      req.addOption("-x");
-                      req.addOption("--audio-format", fmt);
-                      req.addOption("--audio-quality", "0");
+                      req.addOption("-f", "b[ext=mp4]/b");
                   } else {
                       req.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best");
                   }
@@ -773,19 +764,8 @@ jobs:
 
               /** مسار ffmpeg لو اتنزّل جوّه التطبيق، وإلا null. */
               private String ffmpegPath() {
-                  try {
-                      File base = getNoBackupFilesDir();
-                      File direct = new File(base, "ffmpeg");
-                      if (direct.isFile()) return direct.getAbsolutePath();
-                      File[] list = base.listFiles();
-                      if (list != null) {
-                          for (File f : list) {
-                              if (f.isFile() && f.getName().toLowerCase().contains("ffmpeg")) return f.getAbsolutePath();
-                          }
-                      }
-                  } catch (Throwable ignored) {
-                  }
-                  return null;
+                  File f = AudioExtractor.ffmpegBinary(this);
+                  return f == null ? null : f.getAbsolutePath();
               }
 
               private String extensionOf(String name) {
@@ -898,6 +878,7 @@ jobs:
               private void requestStop() {
                   stopRequested = true;
                   setStatus("بوقف...", MUTED);
+                  AudioExtractor.cancel();
                   try {
                       YoutubeDL.getInstance().destroyProcessById(processId);
                   } catch (Throwable ignored) {
@@ -2004,17 +1985,30 @@ jobs:
           import java.io.File;
           import java.util.ArrayList;
           import java.util.List;
+          import java.util.Map;
 
           /**
-           * يستخرج الصوت من أي فيديو (أو ملف صوت) باستخدام ffmpeg المدمج في التطبيق.
-           * بيجرّب MP3 الأول (لو libmp3lame موجود)، ولو فشل بيطلع m4a/AAC.
+           * يستخرج/يحوّل الصوت باستخدام ffmpeg المدمج في التطبيق نفسه (مش ffmpeg بتاع yt-dlp).
+           * بيدّي المسار للمكتبة اللي جوه الـAPK (libffmpeg.so) وبيظبط LD_LIBRARY_PATH
+           * على مكتبات ffmpeg اللي بتتفك في مجلد التطبيق.
            */
           public final class AudioExtractor {
+
+              private static volatile Process current;
 
               private AudioExtractor() {
               }
 
-              /** مسار ffmpeg المدمج، أو null لو مش موجود. */
+              /** يوقف التحويل الجاري (زرار «إيقاف»). */
+              public static void cancel() {
+                  try {
+                      Process p = current;
+                      if (p != null) p.destroy();
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              /** المسار التنفيذي لـffmpeg، أو null لو مش موجود. */
               public static File ffmpegBinary(Context ctx) {
                   try {
                       File f = new File(ctx.getApplicationInfo().nativeLibraryDir, "libffmpeg.so");
@@ -2022,16 +2016,50 @@ jobs:
                   } catch (Throwable ignored) {
                   }
                   try {
-                      File base = ctx.getNoBackupFilesDir();
-                      File direct = new File(base, "ffmpeg");
-                      if (direct.isFile()) return direct;
-                      File[] list = base.listFiles();
-                      if (list != null) {
-                          for (File x : list) {
-                              if (x.isFile() && x.getName().toLowerCase().contains("ffmpeg")) return x;
+                      File dir = ffmpegDir(ctx);
+                      if (dir != null) {
+                          File direct = new File(dir, "ffmpeg");
+                          if (direct.isFile()) return direct;
+                          File[] list = dir.listFiles();
+                          if (list != null) {
+                              for (File x : list) {
+                                  if (x.isFile() && x.getName().toLowerCase().contains("ffmpeg")) return x;
+                              }
                           }
                       }
                   } catch (Throwable ignored) {
+                  }
+                  return null;
+              }
+
+              /** مجلد ffmpeg اللي المكتبة بتفك فيه الملفات (usr/lib). */
+              private static File ffmpegDir(Context ctx) {
+                  try {
+                      File base = new File(ctx.getNoBackupFilesDir(), "youtubedl-android");
+                      File packages = new File(base, "packages");
+                      File ff = new File(packages, "ffmpeg");
+                      if (ff.isDirectory()) return ff;
+                      if (packages.isDirectory()) {
+                          File[] list = packages.listFiles();
+                          if (list != null) {
+                              for (File x : list) {
+                                  if (x.isDirectory() && x.getName().toLowerCase().contains("ffmpeg")) return x;
+                              }
+                          }
+                      }
+                  } catch (Throwable ignored) {
+                  }
+                  return null;
+              }
+
+              /** مجلد مكتبات ffmpeg المشتركة (LD_LIBRARY_PATH). */
+              private static String libPath(Context ctx) {
+                  File dir = ffmpegDir(ctx);
+                  if (dir != null) {
+                      File lib = new File(dir, "usr/lib");
+                      if (lib.isDirectory()) return lib.getAbsolutePath();
+                      File lib2 = new File(dir, "lib");
+                      if (lib2.isDirectory()) return lib2.getAbsolutePath();
                   }
                   return null;
               }
@@ -2040,18 +2068,28 @@ jobs:
                   return ffmpegBinary(ctx) != null;
               }
 
-              /**
-               * يستخرج الصوت من in ويحفظه في outDir. بيرجّع الملف الجديد أو null.
-               */
-              public static File extract(Context ctx, File in, File outDir) {
-                  return extract(ctx, in, outDir, null);
+              /** بيحوّل لأي صيغة (mp3 / m4a / wav). لو targetExt فاضي: mp3 الأول وبعدها m4a. */
+              public static File extractTo(Context ctx, File in, File outDir, String nameBase, String targetExt) {
+                  if (targetExt != null && !targetExt.isEmpty()) {
+                      return convert(ctx, in, outDir, nameBase, targetExt);
+                  }
+                  File mp3 = convert(ctx, in, outDir, nameBase, "mp3");
+                  if (mp3 != null) return mp3;
+                  return convert(ctx, in, outDir, nameBase, "m4a");
               }
 
-              /** نفس الحاجة لكن باسم ظاهر تحدده إنت (من غير امتداد). */
+              /** توافق مع النداء القديم. */
+              public static File extract(Context ctx, File in, File outDir) {
+                  return extractTo(ctx, in, outDir, null, null);
+              }
+
               public static File extract(Context ctx, File in, File outDir, String nameBase) {
+                  return extractTo(ctx, in, outDir, nameBase, null);
+              }
+
+              private static File convert(Context ctx, File in, File outDir, String nameBase, String ext) {
                   File ff = ffmpegBinary(ctx);
-                  if (ff == null || in == null || !in.isFile()) return null;
-                  if (outDir == null) return null;
+                  if (ff == null || in == null || !in.isFile() || outDir == null) return null;
                   if (!outDir.exists()) outDir.mkdirs();
 
                   String base = nameBase;
@@ -2064,16 +2102,7 @@ jobs:
                   if (base.isEmpty()) base = "صوت";
                   if (base.length() > 80) base = base.substring(0, 80).trim();
 
-                  File mp3 = new File(outDir, base + ".mp3");
-                  if (run(ff, in, mp3, "libmp3lame")) return mp3;
-
-                  File m4a = new File(outDir, base + ".m4a");
-                  if (run(ff, in, m4a, "aac")) return m4a;
-
-                  return null;
-              }
-
-              private static boolean run(File ff, File in, File out, String codec) {
+                  File out = new File(outDir, base + "." + ext);
                   try {
                       if (out.exists()) out.delete();
                       List<String> cmd = new ArrayList<>();
@@ -2082,23 +2111,43 @@ jobs:
                       cmd.add("-i");
                       cmd.add(in.getAbsolutePath());
                       cmd.add("-vn");
-                      cmd.add("-c:a");
-                      cmd.add(codec);
-                      if ("libmp3lame".equals(codec)) {
+                      if ("mp3".equals(ext)) {
+                          cmd.add("-c:a");
+                          cmd.add("libmp3lame");
                           cmd.add("-q:a");
                           cmd.add("2");
+                      } else if ("wav".equals(ext)) {
+                          cmd.add("-c:a");
+                          cmd.add("pcm_s16le");
                       } else {
+                          cmd.add("-c:a");
+                          cmd.add("aac");
                           cmd.add("-b:a");
                           cmd.add("192k");
                       }
                       cmd.add(out.getAbsolutePath());
-                      Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+
+                      ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
+                      try {
+                          Map<String, String> env = pb.environment();
+                          String libs = libPath(ctx);
+                          if (libs != null) {
+                              String old = env.get("LD_LIBRARY_PATH");
+                              env.put("LD_LIBRARY_PATH", old == null || old.isEmpty() ? libs : libs + ":" + old);
+                          }
+                          env.put("HOME", ctx.getCacheDir().getAbsolutePath());
+                          env.put("TMPDIR", ctx.getCacheDir().getAbsolutePath());
+                      } catch (Throwable ignored) {
+                      }
+                      Process p = pb.start();
+                      current = p;
                       p.waitFor();
-                      if (out.isFile() && out.length() > 1024) return true;
+                      current = null;
+                      if (out.isFile() && out.length() > 1024) return out;
                       out.delete();
                   } catch (Throwable ignored) {
                   }
-                  return false;
+                  return null;
               }
           }
           APPFILE12
